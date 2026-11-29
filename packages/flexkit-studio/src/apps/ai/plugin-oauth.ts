@@ -61,7 +61,7 @@ export async function connectPluginPopup(
   api: ApiClient,
   pluginId: string,
   scope: PluginScope,
-  options?: { connectionId?: string; accessLevel?: string; signal?: AbortSignal }
+  options?: { connectionId?: string; accessLevel?: string; account?: string; signal?: AbortSignal }
 ): Promise<{ connectionId: string | null }> {
   const popup = window.open('about:blank', `flexkit-plugin-${crypto.randomUUID()}`, 'popup,width=560,height=720');
 
@@ -78,6 +78,7 @@ export async function connectPluginPopup(
       studioOrigin: window.location.origin,
       ...(options?.connectionId ? { connectionId: options.connectionId } : {}),
       ...(options?.accessLevel ? { accessLevel: options.accessLevel } : {}),
+      ...(options?.account ? { account: options.account } : {}),
     });
 
     if (options?.signal?.aborted) {

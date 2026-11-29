@@ -39,6 +39,8 @@ export interface PluginOAuthConnect {
   accessLevels?: PluginAccessLevel[];
   /** Each connection works in one target (a "project") the user picks after signing in. */
   target?: { noun: string };
+  /** An address to ask for before signing in, such as a WooCommerce store's; a Reconnect reuses the account's. */
+  account?: { label: string; placeholder: string; help: string };
 }
 
 /** Something a connection can work in, such as a Supabase project. */

@@ -101,6 +101,8 @@ export interface ApiClient {
     connectionId?: string;
     /** For plugins that offer access levels; the server defaults to the first. */
     accessLevel?: string;
+    /** For plugins that ask for an account address first (a WooCommerce store). */
+    account?: string;
   }) => Promise<{ transactionId: string; authorizeUrl: string; completionOrigin: string; launchTicket: string }>;
   /** The plugin, with its current connections. */
   getPlugin: (_id: string) => Promise<PluginDetail>;
