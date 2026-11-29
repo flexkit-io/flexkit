@@ -12,8 +12,9 @@ import {
   Input,
 } from '../../ui';
 import type { ApiClient } from './api';
-import { connectPluginPopup } from './plugin-oauth';
+import { connectPluginPopup, PluginAccountMismatchError } from './plugin-oauth';
 import {
+  accountAddressProblem,
   credentialFormComplete,
   credentialFormError,
   credentialFormFields,
@@ -48,14 +49,18 @@ interface CredentialsRequest {
 interface AccessRequest {
   id: number;
   plugin: ConnectablePlugin;
+  /** Empty when the plugin offers one level. */
   levels: PluginAccessLevel[];
   /** The level selected when the dialog opens: the account's own on a Reconnect. */
-  initial: string;
+  initial: string | null;
+  /** The account address to ask for first (a WooCommerce store), if any. */
+  account: NonNullable<PluginOAuthConnect['account']> | null;
   /**
-   * Opens the sign-in for the chosen level and settles the dialog when it ends.
-   * Call it straight from the click so the popup is allowed.
+   * Opens the sign-in for the chosen level and account, and settles the dialog
+   * when it ends; rejects with what to show in the dialog when it could not
+   * start or finish. Call it straight from the click so the popup is allowed.
    */
-  submit: (_accessLevel: string) => void;
+  submit: (_accessLevel: string | null, _account: string | null) => Promise<void>;
   /** Closes the dialog; a sign-in still open may finish on its own. */
   cancel: () => void;
 }
@@ -197,11 +202,12 @@ function openRequest<T>(
 }
 
 /**
- * A sign-in plugin: the access-level choice first when the plugin offers
- * several, then the sign-in popup, then the target (a Supabase project) when
- * each connection works in one. Without levels the popup opens straight from
- * the caller's click. Resolves `false` when the user stops before the
- * connection can be used.
+ * A sign-in plugin: a dialog first when the plugin offers several access
+ * levels or needs an account address (a WooCommerce store, asked only for a
+ * new account), then the sign-in popup, then the target (a Supabase project)
+ * when each connection works in one. Without the dialog the popup opens
+ * straight from the caller's click. Resolves `false` when the user stops
+ * before the connection can be used.
  */
 async function connectOAuthPlugin(
   api: ApiClient,
@@ -212,9 +218,11 @@ async function connectOAuthPlugin(
 ): Promise<boolean> {
   const levels = connect?.accessLevels ?? [];
   const reconnect = options?.connectionId ? { connectionId: options.connectionId } : {};
+  // A Reconnect goes back to the account it reconnects; a new one names it first.
+  const account = connect?.account && !options?.connectionId ? connect.account : null;
   let saved: string | null;
 
-  if (levels.length < 2) {
+  if (levels.length < 2 && !account) {
     saved = (await connectPluginPopup(api, plugin.id, scope, reconnect)).connectionId;
   } else {
     // A connection from an earlier sign-in that still waits for its project gets the
@@ -242,13 +250,29 @@ async function connectOAuthPlugin(
         kind: 'access',
         id,
         plugin,
-        levels,
-        initial: current ?? levels[0]!.id,
-        submit: (accessLevel) =>
-          connectPluginPopup(api, plugin.id, scope, { ...reconnect, accessLevel, signal: abort.signal }).then(
-            settle,
-            (error: unknown) => (abort.signal.aborted ? undefined : fail(error))
-          ),
+        levels: levels.length < 2 ? [] : levels,
+        initial: levels.length < 2 ? null : (current ?? levels[0]!.id),
+        account,
+        submit: (accessLevel, address) =>
+          connectPluginPopup(api, plugin.id, scope, {
+            ...reconnect,
+            ...(accessLevel ? { accessLevel } : {}),
+            ...(address ? { account: address } : {}),
+            signal: abort.signal,
+          }).then(settle, (error: unknown) => {
+            if (abort.signal.aborted) {
+              return;
+            }
+
+            // A Reconnect into another account is the caller's to report; the rest stays in the dialog.
+            if (error instanceof PluginAccountMismatchError) {
+              fail(error);
+
+              return;
+            }
+
+            throw error;
+          }),
         cancel: () => {
           abort.abort();
           settle(null);
@@ -672,17 +696,29 @@ function ChoiceList<T extends { id: string }>({
 
 function PluginAccessDialog({ request: current }: { request: AccessRequest }): JSX.Element {
   const { name } = current.plugin;
+  const inputId = useId();
   const [level, setLevel] = useState(current.initial);
+  const [address, setAddress] = useState('');
   const [waiting, setWaiting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const levelsShown = current.levels.length > 1;
+  const addressProblem = current.account ? accountAddressProblem(address) : null;
+  const ready = (!levelsShown || Boolean(level)) && (!current.account || (address.trim() !== '' && !addressProblem));
 
-  // Runs in the click itself: the sign-in popup is only allowed there.
-  function signIn(): void {
-    if (waiting || !level) {
+  // Runs in the click (or Enter) itself: the sign-in popup is only allowed there.
+  function signIn(event?: FormEvent): void {
+    event?.preventDefault();
+
+    if (waiting || !ready) {
       return;
     }
 
     setWaiting(true);
-    current.submit(level);
+    setError(null);
+    current.submit(levelsShown ? level : null, current.account ? address.trim() : null).catch((failure: unknown) => {
+      setError(failure instanceof Error ? failure.message : `${name} could not be connected.`);
+      setWaiting(false);
+    });
   }
 
   return (
@@ -695,36 +731,71 @@ function PluginAccessDialog({ request: current }: { request: AccessRequest }): J
       }}
     >
       <DialogContent>
-        <div className="fk:flex fk:flex-col fk:gap-4">
+        <form className="fk:flex fk:flex-col fk:gap-4" onSubmit={signIn}>
           <DialogHeader>
             <DialogTitle>Connect {name}</DialogTitle>
             <DialogDescription>
-              Choose what the agent may do in {name}. You sign in to {name} next; to change this later, reconnect.
+              {current.account
+                ? `${levelsShown ? `Choose what the agent may do in ${name}. ` : ''}You approve Flexkit in your ${name} admin next${levelsShown ? '; to change the access later, reconnect' : ''}.`
+                : `Choose what the agent may do in ${name}. You sign in to ${name} next; to change this later, reconnect.`}
             </DialogDescription>
           </DialogHeader>
-          <ChoiceList
-            choices={current.levels}
-            disabled={waiting}
-            label="Access"
-            render={(choice) => ({ title: choice.label, detail: choice.description })}
-            selected={level}
-            onSelect={setLevel}
-          />
+          {current.account ? (
+            <div className="fk:flex fk:flex-col fk:gap-2">
+              <label className="fk:text-sm fk:font-medium" htmlFor={inputId}>
+                {current.account.label}
+              </label>
+              <Input
+                aria-describedby={`${inputId}-help`}
+                autoComplete="url"
+                autoFocus
+                disabled={waiting}
+                id={inputId}
+                inputMode="url"
+                placeholder={current.account.placeholder}
+                spellCheck={false}
+                aria-invalid={addressProblem ? true : undefined}
+                value={address}
+                onChange={(event) => {
+                  setAddress(event.target.value);
+                  setError(null);
+                }}
+              />
+              {addressProblem ? (
+                <FieldError id={`${inputId}-help`} message={addressProblem} />
+              ) : (
+                <p className="fk:text-sm fk:text-muted-foreground" id={`${inputId}-help`}>
+                  {current.account.help}
+                </p>
+              )}
+            </div>
+          ) : null}
+          {levelsShown ? (
+            <ChoiceList
+              choices={current.levels}
+              disabled={waiting}
+              label="Access"
+              render={(choice) => ({ title: choice.label, detail: choice.description })}
+              selected={level}
+              onSelect={setLevel}
+            />
+          ) : null}
+          <FieldError id={`${inputId}-error`} message={error} />
           {waiting ? (
             <p className="fk:text-sm fk:text-muted-foreground">
-              Finish signing in to {name} in the window that opened. Closed it? Cancel and connect again.
+              Finish in the {name} window that opened. Closed it? Cancel and connect again.
             </p>
           ) : null}
           <DialogFooter>
             <Button size="sm" type="button" variant="outline" onClick={() => current.cancel()}>
               Cancel
             </Button>
-            <Button disabled={waiting || !level} size="sm" type="button" onClick={signIn}>
+            <Button disabled={waiting || !ready} size="sm" type="submit">
               {waiting ? <LoaderCircle className="fk:size-4 fk:animate-spin" /> : null}
-              {waiting ? `Waiting for ${name}…` : `Sign in to ${name}`}
+              {waiting ? `Waiting for ${name}…` : current.account ? 'Continue' : `Sign in to ${name}`}
             </Button>
           </DialogFooter>
-        </div>
+        </form>
       </DialogContent>
     </Dialog>
   );

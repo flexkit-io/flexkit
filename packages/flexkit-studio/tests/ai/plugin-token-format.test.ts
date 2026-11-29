@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { findPastedPluginToken, matchesTokenPattern } from '../../src/apps/ai/plugin-token-format';
+import { accountAddressProblem, findPastedPluginToken, matchesTokenPattern } from '../../src/apps/ai/plugin-token-format';
 
 const tinybird = {
   connect: {
@@ -54,5 +54,20 @@ describe('pasted plugin tokens', () => {
   it('never blocks on a pattern that is not a valid regular expression', () => {
     assert.equal(matchesTokenPattern('anything', '(['), true);
     assert.equal(matchesTokenPattern('anything', null), true);
+  });
+});
+
+describe('account addresses', () => {
+  it('accepts store addresses with or without https, folders and stray spaces', () => {
+    for (const address of ['shop.example.com', 'https://shop.example.com', ' https://example.com/store/ ', 'mystore.com\n']) {
+      assert.equal(accountAddressProblem(address), null, address);
+    }
+  });
+
+  it('explains http and malformed addresses, and waits on an empty field', () => {
+    assert.equal(accountAddressProblem('http://shop.example.com'), 'Use the https:// address of the store.');
+    assert.equal(accountAddressProblem('localhost'), 'Enter an address like https://your-store.com.');
+    assert.equal(accountAddressProblem('shop example.com'), 'Enter an address like https://your-store.com.');
+    assert.equal(accountAddressProblem('  '), null);
   });
 });

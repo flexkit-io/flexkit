@@ -128,3 +128,21 @@ export function findPastedPluginToken(
 
   return found ? { ...found, tokens: [...tokens] } : null;
 }
+
+/**
+ * Why an account address (a WooCommerce store) cannot be sent yet, or null
+ * when it looks like one. The server checks it for real.
+ */
+export function accountAddressProblem(value: string): string | null {
+  const address = value.trim();
+
+  if (!address) {
+    return null;
+  }
+
+  if (/^http:\/\//i.test(address)) {
+    return 'Use the https:// address of the store.';
+  }
+
+  return /^(?:https:\/\/)?[^\s/.]+(?:\.[^\s/.]+)+(?:\/\S*)?$/i.test(address) ? null : 'Enter an address like https://your-store.com.';
+}
