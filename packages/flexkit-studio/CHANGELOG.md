@@ -1,5 +1,12 @@
 # @flexkit/studio
 
+## 0.3.3
+
+### Patch Changes
+
+- 4c1d127: Plugins that connect to an account at its own address, such as a WooCommerce store, now ask for the address in the connect dialog before you approve Flexkit there. A Reconnect goes back to the same address.
+- 1f64616: Template categories show their proper names, such as "Orders & Customers" instead of "Orders Customers".
+
 ## 0.3.2
 
 ### Patch Changes
