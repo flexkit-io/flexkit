@@ -32,6 +32,20 @@ export function credentialFormFields(connect: PluginCredentialsConnect, method: 
   return [...connect.fields, ...(selected?.fields ?? [])];
 }
 
+/**
+ * The method a credentials form opens on: the connection's own access level on
+ * a Reconnect when the methods are levels (Magento's Read-only / Full access),
+ * else the first method.
+ */
+export function initialCredentialMethod(
+  connect: PluginCredentialsConnect,
+  accessLevel: string | null | undefined
+): string | null {
+  return (
+    connect.methods.find((method) => method.key === accessLevel)?.key ?? connect.methods[0]?.key ?? null
+  );
+}
+
 /** Whether every required field has a value: what the Connect button waits for. */
 export function credentialFormComplete(
   fields: readonly PluginCredentialField[],

@@ -797,9 +797,16 @@ function ConnectedAccounts({
   plugin: MarketplacePlugin;
 }): JSX.Element {
   const grouped = plugin.scopes.length > 1;
-  const oauth = plugin.connect?.type === 'oauth' ? plugin.connect : null;
+  const { connect } = plugin;
+  const oauth = connect?.type === 'oauth' ? connect : null;
+  // A credentials plugin whose form methods are access levels (Magento) records the chosen one too.
+  const levels = oauth
+    ? (oauth.accessLevels ?? []).map((level) => ({ id: level.id, label: level.label }))
+    : connect?.type === 'credentials'
+      ? connect.methods.map((method) => ({ id: method.key, label: method.label }))
+      : [];
   const accessLabel = (connection: PluginConnection) =>
-    oauth?.accessLevels?.find((level) => level.id === connection.accessLevel)?.label ?? null;
+    levels.find((level) => level.id === connection.accessLevel)?.label ?? null;
 
   return (
     <section className="fk:flex fk:flex-col fk:gap-3">

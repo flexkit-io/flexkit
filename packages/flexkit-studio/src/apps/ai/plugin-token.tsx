@@ -18,6 +18,7 @@ import {
   credentialFormComplete,
   credentialFormError,
   credentialFormFields,
+  initialCredentialMethod,
   matchesTokenPattern,
   type ConnectablePlugin,
 } from './plugin-token-format';
@@ -41,6 +42,8 @@ interface TokenRequest {
 interface CredentialsRequest {
   id: number;
   plugin: ConnectablePlugin & { connect: PluginCredentialsConnect };
+  /** The method selected when the dialog opens (see initialCredentialMethod). */
+  initialMethod: string | null;
   /** Saves the form; rejects with a message the dialog shows under the fields. */
   submit: (_method: string | undefined, _values: { [key: string]: string }) => Promise<void>;
   settle: (_connected: boolean) => void;
@@ -141,6 +144,7 @@ export function connectPlugin(
           kind: 'credentials',
           id,
           plugin: { ...plugin, connect },
+          initialMethod: initialCredentialMethod(connect, options?.accessLevel),
           submit: async (method, values) => {
             await api.connectPluginCredentials({ pluginId: plugin.id, scope, method, values, ...connectionId });
           },
@@ -425,7 +429,7 @@ function HelpLink({ href, label }: { href: string | null; label: string }): JSX.
 function PluginCredentialsDialog({ request: current }: { request: CredentialsRequest }): JSX.Element {
   const { connect, name } = current.plugin;
   const formId = useId();
-  const [method, setMethod] = useState<string | null>(connect.methods[0]?.key ?? null);
+  const [method, setMethod] = useState<string | null>(current.initialMethod);
   const [values, setValues] = useState<{ [key: string]: string }>({});
   const [error, setError] = useState<{ field: string | null; message: string } | null>(null);
   const [saving, setSaving] = useState(false);

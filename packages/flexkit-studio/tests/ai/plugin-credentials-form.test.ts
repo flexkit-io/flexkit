@@ -5,6 +5,7 @@ import {
   credentialFormError,
   credentialFormFields,
   findPastedPluginToken,
+  initialCredentialMethod,
   pluginSecretFormats,
 } from '../../src/apps/ai/plugin-token-format';
 import type { PluginCredentialsConnect } from '../../src/apps/ai/plugin-types';
@@ -115,5 +116,22 @@ describe('credentials connect form', () => {
     assert.equal(findPastedPluginToken('order #1001 for acme.myshopify.com', [shopify]), null);
     // A commit hash or an id is not a client secret, even though the validation pattern accepts hex.
     assert.equal(findPastedPluginToken('why did 3f2a9c1e4b7d8e0f1a2b3c4d5e6f708192a3b4c5 break the build?', [shopify]), null);
+  });
+});
+
+describe('initialCredentialMethod', () => {
+  const levels: PluginCredentialsConnect = {
+    ...connect,
+    methods: [
+      { key: 'read', label: 'Read-only', description: null, fields: [] },
+      { key: 'full', label: 'Full access', description: null, fields: [] },
+    ],
+  };
+
+  it('opens a Reconnect on the connection level, and a new connection on the first method', () => {
+    assert.equal(initialCredentialMethod(levels, 'full'), 'full');
+    assert.equal(initialCredentialMethod(levels, null), 'read');
+    assert.equal(initialCredentialMethod(levels, 'admin'), 'read');
+    assert.equal(initialCredentialMethod({ ...connect, methods: [] }, 'full'), null);
   });
 });
