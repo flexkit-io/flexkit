@@ -1,5 +1,12 @@
 # @flexkit/studio
 
+## 0.3.4
+
+### Patch Changes
+
+- e07edb5: Plugins that connect with credentials and let you choose an access level, such as Adobe Commerce (Magento), now show the level on each connection and keep it selected when you reconnect.
+- 66e43e6: The project selector in the desktop app and the hosted Studio now picks up projects you delete, create or are invited to from the Dashboard. The list refreshes when you return to the window and when you open the selector, so you no longer need to restart the app. A deleted project you still have open shows "Project not found" instead of the starter onboarding.
+
 ## 0.3.3
 
 ### Patch Changes
