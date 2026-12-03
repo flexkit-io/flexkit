@@ -60,17 +60,46 @@ export function toHostedSession(outcome: MeOutcome | undefined): HostedSession {
 }
 
 /**
- * Hosted mode: who is signed in and which projects they can open. Fetched once
- * per page load; `rememberCreatedProject` adds a project the user just created.
+ * Projects are created, deleted and shared from the Dashboard, outside this
+ * window, and the desktop app stays open for days without a reload. Re-read
+ * the list when the user comes back to the window, at most every 15s; SWR
+ * compares the result, so an unchanged list does not re-render.
+ */
+const SESSION_SWR_OPTIONS = {
+  revalidateOnFocus: true,
+  focusThrottleInterval: 15_000,
+  revalidateOnReconnect: false,
+  shouldRetryOnError: false,
+} as const;
+
+/**
+ * A refetch must never replace a session that already loaded: a network blip
+ * or an expired cookie would swap the whole Studio for an error or sign-in
+ * screen and drop unsaved work. An expired session still surfaces through the
+ * project requests themselves.
+ */
+export function keepLoadedSession(previous: MeOutcome | undefined, next: MeOutcome): MeOutcome {
+  return next.kind !== 'ready' && previous?.kind === 'ready' ? previous : next;
+}
+
+/**
+ * Hosted mode: who is signed in and which projects they can open. Re-read on
+ * window focus and when the project selector opens; `rememberCreatedProject`
+ * adds a project the user just created.
  */
 export function useHostedSession(): HostedSession {
-  const { data } = useSWR(SESSION_KEY, fetchMe, {
-    revalidateOnFocus: false,
-    revalidateOnReconnect: false,
-    shouldRetryOnError: false,
-  });
+  const { data } = useSWR(
+    SESSION_KEY,
+    async (): Promise<MeOutcome> => keepLoadedSession(data, await fetchMe()),
+    SESSION_SWR_OPTIONS
+  );
 
   return toHostedSession(data);
+}
+
+/** Re-reads the signed-in user's projects, e.g. when the project selector opens. No-op outside hosted mode. */
+export async function refreshHostedSession(): Promise<void> {
+  await mutate(SESSION_KEY);
 }
 
 /** The session with a just-created project (and its team, if new) added; the user owns both. */

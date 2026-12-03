@@ -10,6 +10,7 @@ import {
   SelectValue,
 } from '../primitives/select';
 import type { ProjectSummary, ProjectUiConfig } from '../../core/config/types';
+import { refreshHostedSession } from '../../core/config/use-hosted-session';
 import { getProjectLabel, groupProjectIdsByTeam } from './project-label';
 
 export { getProjectLabel } from './project-label';
@@ -32,6 +33,12 @@ export function ProjectSelector({ projectId, projectIds, projectSummaries = [], 
 
   return (
     <Select
+      onOpenChange={(open) => {
+        // Projects deleted or shared from the Dashboard should not need a window switch to show up here.
+        if (open) {
+          void refreshHostedSession();
+        }
+      }}
       onValueChange={(id) => {
         navigate(`/${id}`);
       }}
