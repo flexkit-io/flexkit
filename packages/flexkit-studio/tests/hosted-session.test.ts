@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { toHostedSession, withCreatedProject } from '../src/core/config/use-hosted-session';
+import { keepLoadedSession, toHostedSession, withCreatedProject } from '../src/core/config/use-hosted-session';
 import { toProjectSchemaState } from '../src/core/config/use-project-schemas';
 
 describe('hosted session state', () => {
@@ -53,6 +53,31 @@ describe('hosted session state', () => {
     // Idempotent, and a session that is not ready stays as it is.
     assert.deepEqual(withCreatedProject(next, created), next);
     assert.deepEqual(withCreatedProject({ kind: 'anonymous' }, created), { kind: 'anonymous' });
+  });
+
+  it('keeps a loaded session when a refetch fails, and takes a fresh project list', () => {
+    const user = { id: 'u', email: 'a@b.io', displayName: null, avatarUrl: null };
+    const project = {
+      avatarUrl: null,
+      id: 'p000000001',
+      name: 'Aven',
+      readOnly: false,
+      role: 'owner' as const,
+      suspended: false,
+      team: { id: 't', name: 'Acme' },
+    };
+    const loaded = { kind: 'ready' as const, data: { user, projects: [project], teams: [] } };
+    // The project was deleted from the Dashboard: the refetch drops it.
+    const fresh = { kind: 'ready' as const, data: { user, projects: [], teams: [] } };
+
+    assert.equal(keepLoadedSession(loaded, fresh), fresh);
+    assert.equal(keepLoadedSession(loaded, { kind: 'error', message: 'down' }), loaded);
+    assert.equal(keepLoadedSession(loaded, { kind: 'anonymous' }), loaded);
+    // The first load still reports what happened.
+    assert.deepEqual(keepLoadedSession(undefined, { kind: 'anonymous' }), { kind: 'anonymous' });
+    assert.deepEqual(keepLoadedSession({ kind: 'error', message: 'down' }, { kind: 'anonymous' }), {
+      kind: 'anonymous',
+    });
   });
 
   it('wraps a single schema outcome in the shared state shape', () => {
