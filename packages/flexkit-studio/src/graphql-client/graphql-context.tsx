@@ -1,8 +1,7 @@
 'use client';
 
 import type { JSX } from 'react';
-import { ApolloClient, InMemoryCache, defaultDataIdFromObject, from, HttpLink } from '@apollo/client';
-import type { ApolloLink } from '@apollo/client';
+import { ApolloClient, ApolloLink, InMemoryCache, defaultDataIdFromObject, from, HttpLink } from '@apollo/client';
 import { ApolloProvider } from '@apollo/client/react';
 import { ErrorLink } from '@apollo/client/link/error';
 import { CombinedGraphQLErrors, CombinedProtocolErrors } from '@apollo/client/errors';
@@ -10,8 +9,9 @@ import { toast } from 'sonner';
 import { getGraphQLSchemaMismatchMessage, getServerError } from './error-utils';
 import { classifyBadRequest, getRoleRefusalMessage, ROLE_REFUSAL_TOAST_ID } from './role-refusal';
 import { SchemaErrorHolders } from './schema-error-holders';
+import { GraphQLWarmup, sendGraphQLWarmup } from './warmup';
 import { useConfig } from '../core/config/config-context';
-import React, { createContext, useContext, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 
 const ApolloProviderCompat = ApolloProvider as unknown as React.ComponentType<{
   children?: React.ReactNode;
@@ -99,8 +99,22 @@ function createErrorLink(setSchemaErrorMessage: (msg: string | null) => void): A
   });
 }
 
-function additiveLink(currentProjectId: string, setSchemaErrorMessage: (msg: string | null) => void): ApolloLink {
+/** Every operation counts as traffic: right after one, the backend needs no warm-up. */
+function createWarmupTrafficLink(warmup: GraphQLWarmup): ApolloLink {
+  return new ApolloLink((operation, forward) => {
+    warmup.noteTraffic();
+
+    return forward(operation);
+  });
+}
+
+function additiveLink(
+  currentProjectId: string,
+  setSchemaErrorMessage: (msg: string | null) => void,
+  warmup: GraphQLWarmup
+): ApolloLink {
   return from([
+    createWarmupTrafficLink(warmup),
     createErrorLink(setSchemaErrorMessage),
     new HttpLink({ uri: `/api/flexkit/${currentProjectId}/graphql` }),
   ]);
@@ -108,16 +122,47 @@ function additiveLink(currentProjectId: string, setSchemaErrorMessage: (msg: str
 
 function client(
   currentProjectId: string | undefined,
-  setSchemaErrorMessage: (msg: string | null) => void
+  setSchemaErrorMessage: (msg: string | null) => void,
+  warmup: GraphQLWarmup
 ): ApolloClient {
   return new ApolloClient({
-    link: additiveLink(currentProjectId ?? '', setSchemaErrorMessage),
+    link: additiveLink(currentProjectId ?? '', setSchemaErrorMessage, warmup),
     cache: new InMemoryCache({
       dataIdFromObject: (responseObject) => {
         return responseObject._id ? (responseObject._id as string) : defaultDataIdFromObject(responseObject);
       },
     }),
   });
+}
+
+/** What tells that the person is at the Studio, possibly back after a pause. */
+const ACTIVITY_EVENTS = ['focus', 'pointermove', 'pointerdown', 'keydown'] as const;
+
+/**
+ * Warms the backend up when the Studio opens and when the person comes back to it after a pause,
+ * ahead of the query they are about to make. See `GraphQLWarmup`.
+ */
+function useGraphQLWarmupTriggers(warmup: GraphQLWarmup | null): void {
+  useEffect(() => {
+    if (!warmup) {
+      return;
+    }
+
+    const onActivity = (): void => {
+      if (document.visibilityState === 'visible') {
+        warmup.noteActivity();
+      }
+    };
+
+    onActivity();
+    ACTIVITY_EVENTS.forEach((type) => window.addEventListener(type, onActivity, { passive: true }));
+    document.addEventListener('visibilitychange', onActivity);
+
+    return () => {
+      ACTIVITY_EVENTS.forEach((type) => window.removeEventListener(type, onActivity));
+      document.removeEventListener('visibilitychange', onActivity);
+    };
+  }, [warmup]);
 }
 
 export function GraphQLProvider({ children }: { children: React.ReactNode }): JSX.Element {
@@ -128,7 +173,16 @@ export function GraphQLProvider({ children }: { children: React.ReactNode }): JS
     () => ({ schemaErrorMessage, setSchemaErrorMessage, schemaErrorHolders }),
     [schemaErrorMessage, schemaErrorHolders]
   );
-  const apolloClient = useMemo(() => client(currentProjectId, setSchemaErrorMessage), [currentProjectId]);
+  const warmup = useMemo(
+    () => new GraphQLWarmup(() => (currentProjectId ? sendGraphQLWarmup(currentProjectId) : undefined)),
+    [currentProjectId]
+  );
+  const apolloClient = useMemo(
+    () => client(currentProjectId, setSchemaErrorMessage, warmup),
+    [currentProjectId, warmup]
+  );
+
+  useGraphQLWarmupTriggers(currentProjectId ? warmup : null);
 
   return (
     <GraphQLErrorContext.Provider value={ctx}>

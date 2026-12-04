@@ -30,6 +30,7 @@ export default defineConfig({
     'tests/capabilities.test.ts',
     'tests/role-refusal.test.ts',
     'tests/avatar-initial.test.ts',
+    'tests/graphql-warmup.test.ts',
   ],
   format: ['esm'],
   outDir: 'build/tests',
