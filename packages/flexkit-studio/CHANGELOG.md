@@ -1,5 +1,11 @@
 # @flexkit/studio
 
+## 0.3.5
+
+### Patch Changes
+
+- 2c51b2e: Lists and records open faster when you come back to the Studio after a pause. The Studio now wakes the project's API as soon as you return to the window, so it is ready by the time you open a grid or a record.
+
 ## 0.3.4
 
 ### Patch Changes
