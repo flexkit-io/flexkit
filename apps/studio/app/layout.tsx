@@ -10,7 +10,9 @@ const geistSans = Geist({
 export const metadata: Metadata = {
   title: 'Flexkit Studio',
   description:
-    'The open-source React platform for building internal tools, PIMs, CRMs, ERPs, and custom business data apps - fast.',
+    'Your data, context, workflows and agents in one system. Flexkit connects the tools you already use, learns how your store works and runs it around the clock.',
+  // The app sits behind a login; search engines should list flexkit.io, not this address.
+  robots: { index: false, follow: false },
   icons: {
     apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
     icon: [
