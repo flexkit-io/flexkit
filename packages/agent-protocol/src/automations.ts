@@ -135,6 +135,8 @@ export interface AutomationApprovalPreview {
   automation?: AutomationProposalPreview;
   automationChange?: AutomationChangePreview;
   operations: AutomationApprovalPreviewOperation[];
+  /** Why the agent proposes the change, in its own words, for the reviewer. Absent from older backends. */
+  reason?: string;
   schema?: SchemaChangePreviewSummary;
   skill?: SkillProposalPreview;
 }
