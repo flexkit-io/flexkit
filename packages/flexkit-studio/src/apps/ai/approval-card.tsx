@@ -1292,6 +1292,11 @@ function ApprovalCardBody({
         <SchemaChangePreview preview={preview} />
       ) : preview && preview.operations.length > 0 ? (
         <div className="fk:space-y-4">
+          {preview.reason ? (
+            <p className="fk:whitespace-pre-line fk:text-sm" data-testid="approval-reason">
+              {preview.reason}
+            </p>
+          ) : null}
           {preview.operations.map((operation, index) => (
             <div className="fk:space-y-2" key={index.toString()}>
               <div className="fk:text-sm fk:font-medium">{getOperationTitle(operation)}</div>
