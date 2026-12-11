@@ -1,3 +1,4 @@
+import { delimiter } from 'node:path';
 import { detectAgent, readShellPath, searchDirs } from './detect.ts';
 import type { DetectDeps, LocalAgentDetection } from './detect.ts';
 import type { LocalAgentDefinition } from './catalog.ts';
@@ -21,6 +22,8 @@ export interface LocalAgentStatus {
   customPath: boolean;
   signInCommand: string;
   installUrl: string;
+  /** The app can run chats with it. */
+  chat: boolean;
 }
 
 /** A request the app understood and will not carry out; the message is shown to the person. */
@@ -34,6 +37,19 @@ export interface LocalAgentService {
   /** Lets the person pick the program in a system dialog. Their choice never comes from the page. */
   choosePath: (id: string) => Promise<LocalAgentStatus | null>;
   resetPath: (id: string) => Promise<LocalAgentStatus | null>;
+  /**
+   * What is needed to start an agent for a chat. Refuses an agent that is
+   * unknown, not turned on, or no longer on this computer.
+   */
+  launch: (id: string) => Promise<LocalAgentLaunch>;
+}
+
+export interface LocalAgentLaunch {
+  definition: LocalAgentDefinition;
+  /** The program to start. */
+  path: string;
+  /** The PATH the program gets: the person's login shell's, plus the common install folders. */
+  searchPath: string;
 }
 
 export function createLocalAgentService({
@@ -60,7 +76,11 @@ export function createLocalAgentService({
     return dirs;
   }
 
-  async function detect(definition: LocalAgentDefinition, customPath: string | undefined, fresh: boolean): Promise<LocalAgentDetection> {
+  async function detect(
+    definition: LocalAgentDefinition,
+    customPath: string | undefined,
+    fresh: boolean
+  ): Promise<LocalAgentDetection> {
     const cached = detections.get(definition.id);
 
     if (!fresh && cached && cached.path === customPath && now() - cached.at < DETECTION_TTL_MS) {
@@ -89,6 +109,7 @@ export function createLocalAgentService({
       customPath: setting?.path !== undefined,
       signInCommand: definition.signInCommand,
       installUrl: definition.installUrl,
+      chat: definition.chat,
     };
   }
 
@@ -98,6 +119,25 @@ export function createLocalAgentService({
 
   return {
     list: ({ fresh = false } = {}) => Promise.all(definitions.map((definition) => status(definition, fresh))),
+    launch: async (id) => {
+      const definition = find(id);
+
+      if (!definition) {
+        throw new LocalAgentRefusal('That agent is not available.');
+      }
+
+      const current = await status(definition, false);
+
+      if (!current.enabled) {
+        throw new LocalAgentRefusal(`Turn on ${definition.name} in Local agents first.`);
+      }
+
+      if (!current.installed || !current.path) {
+        throw new LocalAgentRefusal(`${definition.name} was not found on this computer.`);
+      }
+
+      return { definition, path: current.path, searchPath: (await getDirs()).join(delimiter) };
+    },
     setEnabled: async (id, enabled) => {
       const definition = find(id);
 
@@ -130,7 +170,9 @@ export function createLocalAgentService({
       const detection = await detectAgent(definition, { customPath: path, dirs: await getDirs(), deps });
 
       if (!detection.installed) {
-        throw new LocalAgentRefusal(`That file did not answer as ${definition.name}. Choose the "${definition.command}" program.`);
+        throw new LocalAgentRefusal(
+          `That file did not answer as ${definition.name}. Choose the "${definition.command}" program.`
+        );
       }
 
       await settings.update(id, { path });

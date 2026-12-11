@@ -94,6 +94,13 @@ import {
 import { mergeChatDetail, sortChatMessages } from './chat-history';
 import { useConfig } from '../../../core/config/config-context';
 import { cn } from '../../../ui/lib/utils';
+import {
+  getLocalAgentModels,
+  hasLocalAgents,
+  isLocalChatId,
+  localAgentPaths,
+  type LocalAgentsResponse,
+} from '../local-agents/api';
 import { useAgentBasePath } from './chat-list';
 import { getComposerDraftKey, readComposerDraft, writeComposerDraft } from './composer-draft';
 import { appendDictatedText } from './dictation';
@@ -1346,7 +1353,22 @@ export function AgentChatPage(): JSX.Element {
   }
 
   const chatDetail = resolveDetail(rawChatDetail);
-  const models = useMemo(() => toolsData?.tools.models ?? [], [toolsData]);
+  const { data: localAgentsData } = useSWR<LocalAgentsResponse>(
+    projectId && hasLocalAgents() ? localAgentPaths(projectId).agents() : null,
+    fetcher
+  );
+  // A chat stays where it began: a local chat offers the local agents, a
+  // platform chat the platform's models, and a new chat both.
+  const models = useMemo(() => {
+    const cloud = toolsData?.tools.models ?? [];
+    const local = getLocalAgentModels(localAgentsData?.agents);
+
+    if (!chatId) {
+      return [...cloud, ...local];
+    }
+
+    return isLocalChatId(chatId) ? local : cloud;
+  }, [chatId, localAgentsData, toolsData]);
   const [selectedModelKey, setSelectedModelKey] = useState<string | null>(null);
   // Create Image stays on for the chat it was turned on in until the user turns it off.
   const [imageMode, setImageMode] = useState<AgentImageRequest | null>(null);

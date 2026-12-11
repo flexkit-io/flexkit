@@ -39,7 +39,12 @@ function AgentNote({ agent }: { agent: LocalAgent }): JSX.Element | null {
     return (
       <p className="fk:text-xs fk:text-muted-foreground">
         Not found on this computer.{' '}
-        <a className="fk:text-link fk:underline fk:underline-offset-2" href={agent.installUrl} rel="noreferrer" target="_blank">
+        <a
+          className="fk:text-link fk:underline fk:underline-offset-2"
+          href={agent.installUrl}
+          rel="noreferrer"
+          target="_blank"
+        >
           Install {agent.name}
         </a>
         , or choose where it is from the menu.
@@ -54,6 +59,11 @@ function AgentNote({ agent }: { agent: LocalAgent }): JSX.Element | null {
         terminal, then refresh.
       </p>
     );
+  }
+
+  // The app can find and turn on an agent before it can run chats with it.
+  if (agent.chat === false) {
+    return <p className="fk:text-xs fk:text-muted-foreground">Not available in chats yet.</p>;
   }
 
   return null;
@@ -268,7 +278,13 @@ export function LocalAgentsPage(): JSX.Element {
           <TooltipContent>Toggle Sidebar</TooltipContent>
         </Tooltip>
         <h1 className="fk:text-sm fk:font-medium">Local agents</h1>
-        <Button className="fk:ml-auto" disabled={refreshing || isLoading} size="sm" variant="ghost" onClick={handleRefresh}>
+        <Button
+          className="fk:ml-auto"
+          disabled={refreshing || isLoading}
+          size="sm"
+          variant="ghost"
+          onClick={handleRefresh}
+        >
           <RefreshCwIcon className={refreshing ? 'fk:animate-spin' : undefined} />
           Refresh
         </Button>

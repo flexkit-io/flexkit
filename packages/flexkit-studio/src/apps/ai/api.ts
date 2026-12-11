@@ -1,3 +1,4 @@
+import { agentChatsBasePath as getAgentChatsBasePath, isLocalChatId, isLocalModelId } from './local-agents/api';
 import { getKnowledgeFileProblem } from '../knowledge/knowledge';
 import type {
   PluginConnection,
@@ -130,9 +131,7 @@ export interface ApiClient {
     _id: string,
     _input: { label?: string | null; primary?: true }
   ) => Promise<{ connection: PluginConnection }>;
-  pluginOAuthStatus: (
-    _id: string
-  ) => Promise<{
+  pluginOAuthStatus: (_id: string) => Promise<{
     id: string;
     status: 'pending' | 'exchanging' | 'complete' | 'failed';
     expires_at: string;
@@ -150,7 +149,11 @@ export interface ApiClient {
   /** The channels of the Slack workspace `teamId` the app can list. */
   listSlackAgentChannels: (_teamId: string) => Promise<{ channels: SlackAgentChannel[] }>;
   /** Binds a channel to spaces, replacing its earlier ones; no spaces unbinds it. */
-  setSlackChannelSpaces: (_input: { channelId: string; spaceIds: string[]; teamId: string }) => Promise<SlackAgentSettings>;
+  setSlackChannelSpaces: (_input: {
+    channelId: string;
+    spaceIds: string[];
+    teamId: string;
+  }) => Promise<SlackAgentSettings>;
 
   cancelRun: (_runId: string) => Promise<MutationResult>;
   createAgentChat: (_input?: { modelId?: string | null }) => Promise<{ chat: AgentChat }>;
@@ -262,6 +265,9 @@ export function createApiClient(projectId: string): ApiClient {
   const automationsBasePath = `${projectBasePath}/automations`;
   const skillsBasePath = `${projectBasePath}/skills`;
   const agentChatsBasePath = `${projectBasePath}/agent/chats`;
+  /** A chat with a local agent is served by the desktop app, with the same routes. */
+  const chatPath = (chatId: string): string =>
+    `${getAgentChatsBasePath(projectId, isLocalChatId(chatId))}/${encodeURIComponent(chatId)}`;
 
   async function request<T>(url: string, init?: RequestInit): Promise<T> {
     const response = await fetch(url, {
@@ -340,14 +346,14 @@ export function createApiClient(projectId: string): ApiClient {
     deleteAgentChat: async (chatId) =>
       request<{ success: boolean }>(`${agentChatsBasePath}/${encodeURIComponent(chatId)}`, { method: 'DELETE' }),
     getAgentChatStreamUrl: (chatId, workflowRunId) =>
-      `${agentChatsBasePath}/${encodeURIComponent(chatId)}/stream?workflowRunId=${encodeURIComponent(workflowRunId)}`,
+      `${chatPath(chatId)}/stream?workflowRunId=${encodeURIComponent(workflowRunId)}`,
     renameAgentChat: async (chatId, title) =>
       request<{ chat: AgentChat }>(`${agentChatsBasePath}/${encodeURIComponent(chatId)}`, {
         body: JSON.stringify({ title }),
         method: 'PATCH',
       }),
     sendAgentChatMessage: async (chatId, input) =>
-      request<AgentChatTurn>(`${agentChatsBasePath}/${encodeURIComponent(chatId)}/messages`, {
+      request<AgentChatTurn>(`${chatPath(chatId)}/messages`, {
         body: JSON.stringify(input),
         method: 'POST',
       }),
@@ -357,7 +363,7 @@ export function createApiClient(projectId: string): ApiClient {
         method: 'POST',
       }),
     sendAgentChatFollowUp: async (chatId, input) =>
-      request<AgentChatFollowUpResult>(`${agentChatsBasePath}/${encodeURIComponent(chatId)}/follow-ups`, {
+      request<AgentChatFollowUpResult>(`${chatPath(chatId)}/follow-ups`, {
         body: JSON.stringify(input),
         method: 'POST',
       }),
@@ -381,7 +387,7 @@ export function createApiClient(projectId: string): ApiClient {
       return { errorMessage: result.ok ? undefined : data.errorMessage, question: data.question };
     },
     startAgentChat: async ({ attachments, content, imageGeneration, modelId }) =>
-      request<StartAgentChatResult>(agentChatsBasePath, {
+      request<StartAgentChatResult>(getAgentChatsBasePath(projectId, isLocalModelId(modelId)), {
         body: JSON.stringify({ message: { attachments, content, imageGeneration }, modelId: modelId ?? null }),
         method: 'POST',
       }),
@@ -391,7 +397,7 @@ export function createApiClient(projectId: string): ApiClient {
         { method: 'POST' }
       ),
     stopAgentChat: async (chatId) =>
-      request<{ message: AgentChatMessage }>(`${agentChatsBasePath}/${encodeURIComponent(chatId)}/stop`, {
+      request<{ message: AgentChatMessage }>(`${chatPath(chatId)}/stop`, {
         method: 'POST',
       }),
     stopAgentChatMonitor: async (chatId, monitorId) =>
@@ -667,7 +673,7 @@ export function paths(projectId: string): {
       since
         ? `/api/flexkit/${projectId}/activity/summary?since=${encodeURIComponent(since)}`
         : `/api/flexkit/${projectId}/activity/summary`,
-    agentChat: (chatId) => `${agentChatsBasePath}/${encodeURIComponent(chatId)}`,
+    agentChat: (chatId) => `${getAgentChatsBasePath(projectId, isLocalChatId(chatId))}/${encodeURIComponent(chatId)}`,
     agentChatSearch: (query) => `${agentChatsBasePath}/search?q=${encodeURIComponent(query)}`,
     agentChats: (offset = 0) => `${agentChatsBasePath}?offset=${offset.toString()}`,
     agentProfile: () => `/api/flexkit/${projectId}/agent/profile`,

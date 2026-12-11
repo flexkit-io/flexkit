@@ -8,6 +8,7 @@
  * local and what is proxied, and is tested without it.
  */
 
+import type { LocalAgentChats } from './chats.ts';
 import { LocalAgentRefusal } from './service.ts';
 import type { LocalAgentService, LocalAgentStatus } from './service.ts';
 
@@ -57,18 +58,20 @@ async function readBody(request: Request): Promise<{ [key: string]: unknown } | 
   try {
     const body: unknown = await request.json();
 
-    return typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as { [key: string]: unknown }) : null;
+    return typeof body === 'object' && body !== null && !Array.isArray(body)
+      ? (body as { [key: string]: unknown })
+      : null;
   } catch {
     return null;
   }
 }
 
-/** An agent's new state, 404 for one the app does not know, 409 with the reason for a refusal. */
-async function agentChange(change: () => Promise<LocalAgentStatus | null>): Promise<Response> {
+/** The answer under `key`, 404 for something the app does not know, 409 with the reason for a refusal. */
+async function answer<T>(action: () => Promise<T | null>, wrap: (value: T) => unknown): Promise<Response> {
   try {
-    const agent = await change();
+    const value = await action();
 
-    return agent ? json({ agent }) : notFound();
+    return value === null ? notFound() : json(wrap(value));
   } catch (error) {
     if (error instanceof LocalAgentRefusal) {
       return json({ error: error.message }, 409);
@@ -78,6 +81,118 @@ async function agentChange(change: () => Promise<LocalAgentStatus | null>): Prom
   }
 }
 
+function agentChange(change: () => Promise<LocalAgentStatus | null>): Promise<Response> {
+  return answer(change, (agent) => ({ agent }));
+}
+
+/**
+ * The chat routes mirror the cloud chat API under `/agent/chats`, so the
+ * Studio's chat page talks to either with the same code:
+ *
+ * - `POST /chats` with `{ message: { content }, modelId }`: a new chat and its first turn.
+ * - `GET /chats/<id>`: the chat and its messages (`?view=status` for the short form the page polls).
+ * - `POST /chats/<id>/messages` (or `/follow-ups`) with `{ content }`: the next turn.
+ * - `GET /chats/<id>/stream?workflowRunId=&startIndex=`: the turn's stream.
+ * - `POST /chats/<id>/stop`: stops the running turn.
+ */
+/** A message with files or an image request: local agents take text only for now. */
+function unsupported(message: { [key: string]: unknown } | null): Response | null {
+  const hasFiles = Array.isArray(message?.attachments) && message.attachments.length > 0;
+
+  return hasFiles || (message?.imageGeneration !== undefined && message.imageGeneration !== null)
+    ? json({ error: 'Local agents cannot take attachments or create images yet.' }, 409)
+    : null;
+}
+
+async function handleChats(
+  request: Request,
+  projectId: string,
+  chats: LocalAgentChats,
+  [id, action, ...rest]: string[]
+): Promise<Response> {
+  const { method } = request;
+
+  if (rest.length > 0 || id === '') {
+    return notFound();
+  }
+
+  if (id === undefined) {
+    if (method !== 'POST') {
+      return methodNotAllowed('POST');
+    }
+
+    const body = await readBody(request);
+    const message =
+      typeof body?.message === 'object' && body.message !== null ? (body.message as { [key: string]: unknown }) : null;
+    const content = message?.content;
+
+    return (
+      unsupported(message) ??
+      answer(
+        () => chats.start(projectId, { content, modelId: body?.modelId }),
+        (started) => started
+      )
+    );
+  }
+
+  if (action === undefined) {
+    if (method !== 'GET') {
+      return methodNotAllowed('GET');
+    }
+
+    return new URL(request.url).searchParams.get('view') === 'status'
+      ? answer(
+          () => chats.status(projectId, id),
+          (status) => status
+        )
+      : answer(
+          () => chats.detail(projectId, id),
+          (detail) => detail
+        );
+  }
+
+  if (action === 'stream') {
+    if (method !== 'GET') {
+      return methodNotAllowed('GET');
+    }
+
+    const params = new URL(request.url).searchParams;
+    const startIndex = Number(params.get('startIndex') ?? '0');
+
+    if (!Number.isSafeInteger(startIndex) || startIndex < 0) {
+      return json({ error: 'Expected startIndex to be a whole number' }, 400);
+    }
+
+    return chats.stream(id, params.get('workflowRunId') ?? '', startIndex) ?? notFound();
+  }
+
+  if (action !== 'messages' && action !== 'follow-ups' && action !== 'stop') {
+    return notFound();
+  }
+
+  if (method !== 'POST') {
+    return methodNotAllowed('POST');
+  }
+
+  if (action === 'stop') {
+    return answer(
+      () => chats.stop(projectId, id),
+      (stopped) => stopped
+    );
+  }
+
+  const body = await readBody(request);
+
+  // A follow-up to a finished turn starts the next one; during a turn it is refused, as local agents take one message at a time.
+  return (
+    unsupported(body) ??
+    answer(
+      () => chats.send(projectId, id, { content: body?.content }),
+      (turn) => (action === 'follow-ups' ? { turn } : turn)
+    )
+  );
+}
+
 /**
  * Answers the local agent routes:
  *
@@ -85,6 +200,7 @@ async function agentChange(change: () => Promise<LocalAgentStatus | null>): Prom
  * - `GET /agents`: every agent the app knows and its state on this computer (`?fresh=1` skips the cache).
  * - `PUT /agents/<id>` with `{ enabled }`: the person turns an agent on or off.
  * - `POST /agents/<id>/path` with `{ action: 'choose' | 'reset' }`: pick the program in a system dialog, or go back to the lookup.
+ * - `/chats…`: chats with an agent, see `handleChats`.
  *
  * The routes sit under a project like the rest of the API, but agents and
  * their settings belong to the computer, so the project plays no part yet.
@@ -92,15 +208,21 @@ async function agentChange(change: () => Promise<LocalAgentStatus | null>): Prom
 export function createLocalAgentHandler({
   protocol,
   agents,
+  chats,
 }: {
   protocol: number;
   agents: LocalAgentService;
+  chats: LocalAgentChats;
 }): LocalAgentHandler {
   return async (request, route) => {
     const [, section, id, action, ...rest] = route.path.split('/');
 
     if (route.path === '/status') {
       return request.method === 'GET' ? json({ protocol }) : methodNotAllowed('GET');
+    }
+
+    if (section === 'chats') {
+      return handleChats(request, route.projectId, chats, route.path.split('/').slice(2));
     }
 
     if (section !== 'agents' || rest.length > 0) {

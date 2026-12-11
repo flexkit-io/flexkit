@@ -1,5 +1,6 @@
 import { getDesktop } from '../../../core/desktop';
 import { getResponseErrorMessage } from '../response-error';
+import type { AutomationModel } from '../types';
 
 /**
  * A coding agent on this computer, as the desktop app reports it (its
@@ -15,6 +16,8 @@ export interface LocalAgent {
   version: string | null;
   signedIn: boolean;
   path: string | null;
+  /** The app can run chats with it. Absent from apps that predate local chats. */
+  chat?: boolean;
   /** The person picked the program's location themselves. */
   customPath: boolean;
   signInCommand: string;
@@ -28,6 +31,37 @@ export interface LocalAgentsResponse {
 /** Local agents exist only in a desktop app that serves their routes; everywhere else this is false. */
 export function hasLocalAgents(): boolean {
   return getDesktop()?.localAgents !== undefined;
+}
+
+/** A local chat's model id is this prefix and the agent's id. */
+const LOCAL_MODEL_PREFIX = 'local-agent/';
+
+/** Local chats live in the desktop app, not on the platform; their ids say so. */
+export function isLocalChatId(chatId: string): boolean {
+  return chatId.startsWith('local-');
+}
+
+export function isLocalModelId(modelId: string | null | undefined): boolean {
+  return modelId?.startsWith(LOCAL_MODEL_PREFIX) === true;
+}
+
+/** Where the chat API for this chat is: the desktop app for a local chat, the platform otherwise. */
+export function agentChatsBasePath(projectId: string, local: boolean): string {
+  return `/api/flexkit/${projectId}/${local ? 'local-agent' : 'agent'}/chats`;
+}
+
+/** The agents the person turned on, as entries of the chat's model picker. */
+export function getLocalAgentModels(agents: LocalAgent[] | undefined): AutomationModel[] {
+  return (agents ?? [])
+    .filter((agent) => agent.enabled && agent.installed && agent.chat === true)
+    .map((agent) => ({
+      deprecated: false,
+      effort: null,
+      efforts: [],
+      id: `${LOCAL_MODEL_PREFIX}${agent.id}`,
+      kind: 'model',
+      name: `${agent.name} (this computer)`,
+    }));
 }
 
 export function localAgentPaths(projectId: string): {

@@ -1,0 +1,301 @@
+import assert from 'node:assert/strict';
+import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { LOCAL_AGENTS } from './catalog.ts';
+import { createLocalAgentChats, LOCAL_MODEL_PREFIX } from './chats.ts';
+import type { LocalAgentChats } from './chats.ts';
+import { claudeCodeArgs, claudeCodeDriver, createClaudeCodeTranslator } from './claude-code.ts';
+import { agentEnv } from './driver.ts';
+import { LocalAgentRefusal } from './service.ts';
+
+const CLAUDE = LOCAL_AGENTS[0]!;
+const MODEL = `${LOCAL_MODEL_PREFIX}claude-code`;
+
+const event = (inner: object, extra: object = {}): string =>
+  JSON.stringify({ type: 'stream_event', event: inner, ...extra });
+
+test("a turn names the session first and resumes it afterwards, with the person's setup left out", () => {
+  const first = claudeCodeArgs({ sessionId: 'abc', resume: false });
+  const later = claudeCodeArgs({ sessionId: 'abc', resume: true });
+
+  assert.deepEqual(first.slice(-2), ['--session-id', 'abc']);
+  assert.deepEqual(later.slice(-2), ['--resume', 'abc']);
+
+  for (const flag of ['-p', '--safe-mode', '--restricted', '--strict-mcp-config']) {
+    assert.ok(first.includes(flag) && later.includes(flag), flag);
+  }
+
+  assert.equal(first[first.indexOf('--tools') + 1], '');
+  assert.ok(!first.includes('--bare'));
+});
+
+test("the environment keeps the person's settings and drops the marks of a parent agent session", () => {
+  const env = agentEnv(
+    {
+      ANTHROPIC_API_KEY: 'theirs',
+      CLAUDE_CONFIG_DIR: '/theirs',
+      CLAUDE_CODE_USE_BEDROCK: '1',
+      CLAUDECODE: '1',
+      CLAUDE_CODE_SESSION_ID: 'parent',
+      CLAUDE_CODE_PLUGIN_DIRS: '/plugins',
+      CLAUDE_CODE_MESSAGING_SOCKET: '/sock',
+      HOME: '/Users/someone',
+      PATH: '/app',
+    },
+    '/shell/bin'
+  );
+
+  assert.deepEqual(env, {
+    ANTHROPIC_API_KEY: 'theirs',
+    CLAUDE_CONFIG_DIR: '/theirs',
+    CLAUDE_CODE_USE_BEDROCK: '1',
+    HOME: '/Users/someone',
+    PATH: '/shell/bin',
+  });
+});
+
+test('text and thinking become chat chunks; everything else is skipped', () => {
+  const translator = createClaudeCodeTranslator();
+  const chunks = [
+    JSON.stringify({ type: 'system', subtype: 'init', session_id: 's' }),
+    'not json',
+    event({ type: 'message_start' }),
+    event({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }),
+    event({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'hm' } }),
+    event({ type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'x' } }),
+    event({ type: 'content_block_stop', index: 0 }),
+    event({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }),
+    event({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Hel' } }),
+    event({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'lo' } }),
+    event({ type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 't', name: 'X' } }),
+    event({ type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: '{}' } }),
+    event(
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'sub-agent' } },
+      { parent_tool_use_id: 't' }
+    ),
+    JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Hello' }] } }),
+    JSON.stringify({ type: 'rate_limit_event' }),
+    event({ type: 'message_start' }),
+    event({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }),
+    event({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '!' } }),
+    JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'Hello!' }),
+  ].flatMap((line) => translator.push(line));
+
+  assert.deepEqual(chunks, [
+    { type: 'reasoning-start', id: '1-0' },
+    { type: 'reasoning-delta', id: '1-0', delta: 'hm' },
+    { type: 'reasoning-end', id: '1-0' },
+    { type: 'text-start', id: '1-1' },
+    { type: 'text-delta', id: '1-1', delta: 'Hel' },
+    { type: 'text-delta', id: '1-1', delta: 'lo' },
+    { type: 'text-end', id: '1-1' },
+    { type: 'text-start', id: '2-0' },
+    { type: 'text-delta', id: '2-0', delta: '!' },
+    { type: 'text-end', id: '2-0' },
+  ]);
+  assert.deepEqual(translator.end(), []);
+  assert.deepEqual(translator.result(), { status: 'complete', error: null });
+  assert.equal(translator.sessionStarted(), true);
+});
+
+test('a turn the program could not finish reports its reason', () => {
+  const failed = createClaudeCodeTranslator();
+
+  failed.push(
+    JSON.stringify({
+      type: 'result',
+      subtype: 'error_during_execution',
+      is_error: true,
+      errors: ['No conversation found'],
+    })
+  );
+  assert.deepEqual(failed.result(), { status: 'failed', error: 'No conversation found' });
+
+  const signedOut = createClaudeCodeTranslator();
+
+  signedOut.push(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: 'Please run /login' }));
+  assert.deepEqual(signedOut.result(), { status: 'failed', error: 'Please run /login' });
+  assert.equal(signedOut.sessionStarted(), false);
+  assert.equal(createClaudeCodeTranslator().result(), null);
+});
+
+/** A stand-in program: a shell script that prints `stream-json` lines the way Claude Code does. */
+async function withChats(
+  script: string,
+  body: (context: { chats: LocalAgentChats; dir: string; argsOf: () => Promise<string[]> }) => Promise<void>
+): Promise<void> {
+  const dir = await mkdtemp(join(tmpdir(), 'flexkit-local-chats-'));
+  const program = join(dir, 'claude');
+
+  await writeFile(program, `#!/bin/sh\necho "$@" >> "${dir}/args"\n${script}\n`);
+  await chmod(program, 0o755);
+
+  const chats = createLocalAgentChats({
+    dir: join(dir, 'chats'),
+    workspaceDir: (projectId) => join(dir, 'workspaces', projectId),
+    launch: (id) =>
+      id === CLAUDE.id
+        ? Promise.resolve({ definition: CLAUDE, path: program, searchPath: '/usr/bin:/bin' })
+        : Promise.reject(new LocalAgentRefusal('Turn on that agent in Local agents first.')),
+    drivers: { 'claude-code': claudeCodeDriver },
+    env: { PATH: '/usr/bin:/bin' },
+  });
+
+  try {
+    await body({ chats, dir, argsOf: async () => (await readFile(join(dir, 'args'), 'utf8')).trim().split('\n') });
+  } finally {
+    chats.shutdown();
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+const REPLY = `
+prompt=$(cat)
+echo '{"type":"system","subtype":"init"}'
+echo '{"type":"stream_event","event":{"type":"message_start"}}'
+echo '{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}'
+echo '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"You said: '"$prompt"'"}}}'
+echo '{"type":"stream_event","event":{"type":"content_block_stop","index":0}}'
+echo '{"type":"result","subtype":"success","is_error":false}'
+`;
+
+async function readStream(
+  response: Response | null
+): Promise<{ index: number; chunk: { type: string; [key: string]: unknown } }[]> {
+  assert.ok(response);
+  assert.equal(response.headers.get('x-flexkit-stream-version'), '2');
+
+  return (await response.text())
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { index: number; chunk: { type: string } });
+}
+
+test('a chat streams its turns, keeps its history and resumes the session', async () => {
+  await withChats(REPLY, async ({ chats, dir, argsOf }) => {
+    const { chat, turn } = await chats.start('project1', { content: 'hello', modelId: MODEL });
+
+    assert.match(chat.id, /^local-/);
+    assert.equal(chat.title, 'hello');
+    assert.equal(chat.modelId, MODEL);
+    assert.equal(turn.assistantMessage.status, 'streaming');
+    assert.equal(turn.assistantMessage.workflowRunId, turn.workflowRunId);
+
+    const frames = await readStream(chats.stream(chat.id, turn.workflowRunId, 0));
+
+    assert.deepEqual(
+      frames.map((frame) => frame.index),
+      [0, 1, 2, 3]
+    );
+    assert.deepEqual(
+      frames.map((frame) => frame.chunk.type),
+      ['text-start', 'text-delta', 'text-end', 'finish']
+    );
+    assert.deepEqual(frames[3]?.chunk.messageMetadata, { flexkitTerminal: true });
+    // A reader that reconnects gets only what it has not seen, and the end again.
+    assert.deepEqual(
+      (await readStream(chats.stream(chat.id, turn.workflowRunId, 3))).map((frame) => frame.index),
+      [3]
+    );
+    assert.equal(chats.stream(chat.id, 'local-other', 0), null);
+
+    const detail = await chats.detail('project1', chat.id);
+
+    assert.deepEqual(
+      detail?.messages.map(({ role, status, textContent }) => ({ role, status, textContent })),
+      [
+        { role: 'user', status: 'complete', textContent: 'hello' },
+        { role: 'assistant', status: 'complete', textContent: 'You said: hello' },
+      ]
+    );
+    assert.equal((await chats.status('project1', chat.id))?.latestMessage?.status, 'complete');
+    // The chat belongs to its project.
+    assert.equal(await chats.detail('project2', chat.id), null);
+    assert.equal(await chats.detail('project1', '../project1/x'), null);
+
+    const next = await chats.send('project1', chat.id, { content: 'again' });
+
+    assert.ok(next);
+    await readStream(chats.stream(chat.id, next.workflowRunId, 0));
+    assert.equal((await chats.detail('project1', chat.id))?.messages.length, 4);
+
+    const [first, second] = await argsOf();
+    const session = first?.split(' ').pop();
+
+    assert.match(first ?? '', /--session-id [0-9a-f-]{36}$/);
+    assert.equal(second?.endsWith(`--resume ${session ?? ''}`), true);
+    assert.deepEqual(await readdir(join(dir, 'workspaces', 'project1')), []);
+    assert.equal(await chats.send('project1', 'local-00000000-0000-0000-0000-000000000000', { content: 'x' }), null);
+  });
+});
+
+test('a chat needs a message and an agent that is turned on', async () => {
+  await withChats(REPLY, async ({ chats }) => {
+    await assert.rejects(chats.start('project1', { content: '  ', modelId: MODEL }), LocalAgentRefusal);
+    await assert.rejects(chats.start('project1', { content: 5, modelId: MODEL }), LocalAgentRefusal);
+    await assert.rejects(chats.start('project1', { content: 'hi', modelId: 'auto' }), LocalAgentRefusal);
+    await assert.rejects(
+      chats.start('project1', { content: 'hi', modelId: `${LOCAL_MODEL_PREFIX}codex` }),
+      LocalAgentRefusal
+    );
+  });
+});
+
+test('a failed turn is recorded with the reason, and the next turn does not resume a session that never began', async () => {
+  await withChats('cat > /dev/null; echo "not signed in" >&2; exit 1', async ({ chats, argsOf }) => {
+    const { chat, turn } = await chats.start('project1', { content: 'hello', modelId: MODEL });
+    const frames = await readStream(chats.stream(chat.id, turn.workflowRunId, 0));
+
+    assert.deepEqual(
+      frames.map((frame) => frame.chunk.type),
+      ['finish']
+    );
+
+    const reply = (await chats.detail('project1', chat.id))?.messages[1];
+
+    assert.equal(reply?.status, 'failed');
+    assert.equal(reply?.error, 'Claude Code stopped before it replied: not signed in');
+
+    const next = await chats.send('project1', chat.id, { content: 'again' });
+
+    assert.ok(next);
+    await readStream(chats.stream(chat.id, next.workflowRunId, 0));
+    assert.ok((await argsOf()).every((args) => args.includes('--session-id')));
+  });
+});
+
+test('one turn at a time, and stopping keeps the reply as far as it got', async () => {
+  const slow = `
+cat > /dev/null
+echo '{"type":"system","subtype":"init"}'
+echo '{"type":"stream_event","event":{"type":"message_start"}}'
+echo '{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}'
+echo '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Once upon"}}}'
+exec sleep 30
+`;
+
+  await withChats(slow, async ({ chats }) => {
+    const { chat, turn } = await chats.start('project1', { content: 'a story', modelId: MODEL });
+    const reader = chats.stream(chat.id, turn.workflowRunId, 0)?.body?.getReader();
+
+    assert.ok(reader);
+    // Wait until the reply has begun.
+    await reader.read();
+    await reader.read();
+
+    await assert.rejects(chats.send('project1', chat.id, { content: 'more' }), LocalAgentRefusal);
+
+    const stopped = await chats.stop('project1', chat.id);
+
+    assert.equal(stopped?.message.status, 'complete');
+    assert.equal(stopped?.message.textContent, 'Once upon');
+    await reader.cancel();
+
+    const frames = await readStream(chats.stream(chat.id, turn.workflowRunId, 0));
+
+    assert.equal(frames.at(-1)?.chunk.type, 'finish');
+    assert.equal(await chats.stop('project1', 'local-00000000-0000-0000-0000-000000000000'), null);
+  });
+});

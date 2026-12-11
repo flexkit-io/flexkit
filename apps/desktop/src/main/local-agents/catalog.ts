@@ -24,6 +24,8 @@ export interface LocalAgentDefinition {
   /** What the person runs in a terminal to sign in: always the vendor's own flow. */
   signInCommand: string;
   installUrl: string;
+  /** The app has a driver that runs chats with it. */
+  chat: boolean;
 }
 
 /** `claude auth status` prints JSON and exits 0 when signed in. Only `loggedIn` is read; the account details are dropped. */
@@ -55,6 +57,7 @@ export const LOCAL_AGENTS: readonly LocalAgentDefinition[] = [
     isSignedIn: isClaudeSignedIn,
     signInCommand: 'claude auth login',
     installUrl: 'https://claude.com/claude-code',
+    chat: true,
   },
   {
     id: 'codex',
@@ -65,6 +68,7 @@ export const LOCAL_AGENTS: readonly LocalAgentDefinition[] = [
     isSignedIn: ({ code }) => code === 0,
     signInCommand: 'codex login',
     installUrl: 'https://developers.openai.com/codex',
+    chat: false,
   },
 ];
 

@@ -13,7 +13,11 @@ export interface DetectDeps {
   env: NodeJS.ProcessEnv;
   platform: NodeJS.Platform;
   home: string;
-  run: (file: string, args: string[], options: { env: NodeJS.ProcessEnv; timeoutMs: number }) => Promise<LocalAgentCommandResult>;
+  run: (
+    file: string,
+    args: string[],
+    options: { env: NodeJS.ProcessEnv; timeoutMs: number }
+  ) => Promise<LocalAgentCommandResult>;
   isExecutable: (path: string) => Promise<boolean>;
 }
 
@@ -28,7 +32,11 @@ export interface LocalAgentDetection {
 const NOT_INSTALLED: LocalAgentDetection = { installed: false, path: null, version: null, signedIn: false };
 
 /** Runs a program without a shell. Never rejects: a program that cannot start or times out has no exit code. */
-function run(file: string, args: string[], options: { env: NodeJS.ProcessEnv; timeoutMs: number }): Promise<LocalAgentCommandResult> {
+function run(
+  file: string,
+  args: string[],
+  options: { env: NodeJS.ProcessEnv; timeoutMs: number }
+): Promise<LocalAgentCommandResult> {
   return new Promise((resolve) => {
     execFile(
       file,

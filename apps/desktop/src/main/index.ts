@@ -6,9 +6,12 @@ import { completeDesktopLogin, createFlexkitElectronHandler } from '@flexkit/stu
 import { APP_ORIGIN, APP_SCHEME, IPC, LOCAL_AGENTS_PROTOCOL, LOGIN_CALLBACK_HOST } from './constants';
 import { getLaunchUrl, setupDeepLinks } from './deep-link';
 import { LOCAL_AGENTS } from './local-agents/catalog.ts';
+import { createLocalAgentChats } from './local-agents/chats.ts';
+import { claudeCodeDriver } from './local-agents/claude-code.ts';
 import { defaultDetectDeps } from './local-agents/detect.ts';
 import { isLocalAgentsEnabled } from './local-agents/flag.ts';
 import { createLocalAgentHandler, matchLocalAgentPath, withLocalAgentRoutes } from './local-agents/routes.ts';
+import type { LocalAgentHandler } from './local-agents/routes.ts';
 import { createLocalAgentService } from './local-agents/service.ts';
 import { createLocalAgentSettingsStore } from './local-agents/settings.ts';
 import { clearLoginState, expectedLoginState, prepareExternalUrl } from './login-state';
@@ -39,37 +42,51 @@ const sessionStore = createSessionStore();
 const handleBff = createFlexkitElectronHandler({ sessionStore });
 // Unreleased: without `FLEXKIT_LOCAL_AGENTS=1` the BFF is the whole API, as before.
 const localAgents = isLocalAgentsEnabled();
-const handleApi = localAgents
-  ? withLocalAgentRoutes(
-      handleBff,
-      createLocalAgentHandler({
-        protocol: LOCAL_AGENTS_PROTOCOL,
-        agents: createLocalAgentService({
-          definitions: LOCAL_AGENTS,
-          settings: createLocalAgentSettingsStore(
-            join(app.getPath('userData'), 'local-agents.json'),
-            LOCAL_AGENTS.map((agent) => agent.id)
-          ),
-          deps: defaultDetectDeps(),
-          // The program to run is picked in the system's own dialog, never named by the page.
-          pickFile: async (agent) => {
-            const window = getWindow();
-            const options = {
-              title: `Choose the ${agent.name} program`,
-              message: `Choose the "${agent.command}" program`,
-              buttonLabel: 'Choose',
-              properties: ['openFile' as const, 'showHiddenFiles' as const],
-            };
-            const { canceled, filePaths } = await (window
-              ? dialog.showOpenDialog(window, options)
-              : dialog.showOpenDialog(options));
+/** Local agents: their settings and their chats. Built only when the feature is on. */
+function createLocalAgents(): { handle: LocalAgentHandler; shutdown: () => void } {
+  const root = join(app.getPath('userData'), 'local-agents');
+  const agents = createLocalAgentService({
+    definitions: LOCAL_AGENTS,
+    settings: createLocalAgentSettingsStore(
+      join(app.getPath('userData'), 'local-agents.json'),
+      LOCAL_AGENTS.map((agent) => agent.id)
+    ),
+    deps: defaultDetectDeps(),
+    // The program to run is picked in the system's own dialog, never named by the page.
+    pickFile: async (agent) => {
+      const window = getWindow();
+      const options = {
+        title: `Choose the ${agent.name} program`,
+        message: `Choose the "${agent.command}" program`,
+        buttonLabel: 'Choose',
+        properties: ['openFile' as const, 'showHiddenFiles' as const],
+      };
+      const { canceled, filePaths } = await (window
+        ? dialog.showOpenDialog(window, options)
+        : dialog.showOpenDialog(options));
 
-            return canceled ? null : (filePaths[0] ?? null);
-          },
-        }),
-      })
-    )
-  : handleBff;
+      return canceled ? null : (filePaths[0] ?? null);
+    },
+  });
+  const chats = createLocalAgentChats({
+    dir: join(root, 'chats'),
+    workspaceDir: (projectId) => join(root, 'workspaces', projectId),
+    launch: agents.launch,
+    drivers: { 'claude-code': claudeCodeDriver },
+    env: process.env,
+  });
+
+  return {
+    handle: createLocalAgentHandler({ protocol: LOCAL_AGENTS_PROTOCOL, agents, chats }),
+    shutdown: chats.shutdown,
+  };
+}
+
+const localAgentRuntime = localAgents ? createLocalAgents() : null;
+const handleApi = localAgentRuntime ? withLocalAgentRoutes(handleBff, localAgentRuntime.handle) : handleBff;
+
+// A turn still running when the app quits is stopped with it.
+app.on('will-quit', () => localAgentRuntime?.shutdown());
 
 let mainWindow: BrowserWindow | null = null;
 let pendingUrl = getLaunchUrl();
@@ -125,7 +142,12 @@ function reportLoginFailure(error: unknown): void {
     focusWindow(window);
   }
 
-  const options = { type: 'error' as const, title: 'Sign-in failed', message: 'Flexkit Studio could not finish signing in.', detail };
+  const options = {
+    type: 'error' as const,
+    title: 'Sign-in failed',
+    message: 'Flexkit Studio could not finish signing in.',
+    detail,
+  };
 
   void (window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options));
 }
@@ -212,7 +234,8 @@ async function handleLoginCallback(url: string): Promise<void> {
   // With no login in flight (a link from elsewhere, a repeat of a finished one) it stays quiet.
 
   if (process.env.FLEXKIT_DEBUG_PROTOCOL) {
-    const reason = expectedState === null ? 'no login in flight' : isForLoginInFlight ? 'no session for this login' : 'other login';
+    const reason =
+      expectedState === null ? 'no login in flight' : isForLoginInFlight ? 'no session for this login' : 'other login';
 
     console.log('[deep-link] login', redirect === null ? `refused (${reason})` : `ok -> ${redirect}`);
   }
@@ -250,13 +273,15 @@ function createWindow(): BrowserWindow {
   return window;
 }
 
-if (setupDeepLinks(handleOsUrl, () => {
-  const window = getWindow();
+if (
+  setupDeepLinks(handleOsUrl, () => {
+    const window = getWindow();
 
-  if (window) {
-    focusWindow(window);
-  }
-})) {
+    if (window) {
+      focusWindow(window);
+    }
+  })
+) {
   void app.whenReady().then(async () => {
     app.setAppUserModelId('app.flexkit.studio');
 
@@ -280,7 +305,9 @@ if (setupDeepLinks(handleOsUrl, () => {
 
     const updater = setupUpdater(getWindow);
 
-    Menu.setApplicationMenu(buildApplicationMenu({ getWindow, checkForUpdates: () => void updater.checkForUpdates(true) }));
+    Menu.setApplicationMenu(
+      buildApplicationMenu({ getWindow, checkForUpdates: () => void updater.checkForUpdates(true) })
+    );
 
     // Only the Studio window may talk to the main process.
     const fromStudio = (event: { sender: { id: number } }): boolean => event.sender.id === getWindow()?.webContents.id;

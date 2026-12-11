@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { isLocalAgentsEnabled } from './flag.ts';
 import { createLocalAgentHandler, matchLocalAgentPath, withLocalAgentRoutes } from './routes.ts';
+import type { LocalAgentChats } from './chats.ts';
 import { LocalAgentRefusal } from './service.ts';
 import type { LocalAgentService, LocalAgentStatus } from './service.ts';
 
@@ -19,6 +20,7 @@ const CLAUDE: LocalAgentStatus = {
   customPath: false,
   signInCommand: 'claude auth login',
   installUrl: 'https://claude.com/claude-code',
+  chat: true,
 };
 
 /** A service that records what it was asked and knows one agent. */
@@ -39,17 +41,59 @@ function fakeAgents(calls: string[] = []): LocalAgentService {
     choosePath: (id) => {
       calls.push(`choosePath:${id}`);
 
-      return known(id) ? Promise.reject(new LocalAgentRefusal('That file did not answer as Claude Code.')) : Promise.resolve(null);
+      return known(id)
+        ? Promise.reject(new LocalAgentRefusal('That file did not answer as Claude Code.'))
+        : Promise.resolve(null);
     },
     resetPath: (id) => {
       calls.push(`resetPath:${id}`);
 
       return Promise.resolve(known(id) ? CLAUDE : null);
     },
+    launch: () => Promise.reject(new LocalAgentRefusal('not used here')),
   };
 }
 
-function send(handle: (request: Request) => Promise<Response>, path: string, method = 'GET', body?: unknown): Promise<Response> {
+/** Chats that record what they were asked; `local-1` exists and nothing else does. */
+function fakeChats(calls: string[] = []): LocalAgentChats {
+  const known = (id: string): boolean => id === 'local-1';
+  const reply = <T>(id: string, value: T): Promise<T | null> => Promise.resolve(known(id) ? value : null);
+
+  return {
+    start: (projectId, input) => {
+      calls.push(`start:${projectId}:${String(input.content)}:${String(input.modelId)}`);
+
+      return input.content === 'refuse'
+        ? Promise.reject(new LocalAgentRefusal('Turn on Claude Code in Local agents first.'))
+        : Promise.resolve({ chat: { id: 'local-1' }, turn: { workflowRunId: 'run-1' } } as never);
+    },
+    send: (_projectId, chatId, input) => {
+      calls.push(`send:${chatId}:${String(input.content)}`);
+
+      return reply(chatId, { workflowRunId: 'run-2' } as never);
+    },
+    detail: (_projectId, chatId) => reply(chatId, { messages: [] } as never),
+    status: (_projectId, chatId) => reply(chatId, { latestMessage: null } as never),
+    stream: (chatId, runId, startIndex) => {
+      calls.push(`stream:${chatId}:${runId}:${startIndex.toString()}`);
+
+      return known(chatId) ? new Response('frames', { headers: { 'x-flexkit-stream-version': '2' } }) : null;
+    },
+    stop: (_projectId, chatId) => {
+      calls.push(`stop:${chatId}`);
+
+      return reply(chatId, { message: { id: 'm' } } as never);
+    },
+    shutdown: () => undefined,
+  };
+}
+
+function send(
+  handle: (request: Request) => Promise<Response>,
+  path: string,
+  method = 'GET',
+  body?: unknown
+): Promise<Response> {
   return handle(
     new Request(`${BASE}${path}`, {
       method,
@@ -101,11 +145,14 @@ test('every other path stays with the BFF', () => {
 
 test('local routes are answered locally and the rest reaches the BFF untouched', async () => {
   const seen: string[] = [];
-  const handleApi = withLocalAgentRoutes((request) => {
-    seen.push(new URL(request.url).pathname);
+  const handleApi = withLocalAgentRoutes(
+    (request) => {
+      seen.push(new URL(request.url).pathname);
 
-    return Promise.resolve(new Response('bff'));
-  }, createLocalAgentHandler({ protocol: 1, agents: fakeAgents() }));
+      return Promise.resolve(new Response('bff'));
+    },
+    createLocalAgentHandler({ protocol: 1, agents: fakeAgents(), chats: fakeChats() })
+  );
 
   const status = await handleApi(new Request(`${ORIGIN}/api/flexkit/abcdefghij/local-agent/status`));
 
@@ -122,7 +169,7 @@ test('local routes are answered locally and the rest reaches the BFF untouched',
 test('unknown local routes and wrong methods are refused without reaching the BFF', async () => {
   const handleApi = withLocalAgentRoutes(
     () => Promise.reject(new Error('the BFF must not be called')),
-    createLocalAgentHandler({ protocol: 1, agents: fakeAgents() })
+    createLocalAgentHandler({ protocol: 1, agents: fakeAgents(), chats: fakeChats() })
   );
 
   const unknown = await handleApi(new Request(`${ORIGIN}/api/flexkit/abcdefghij/local-agent/nope`));
@@ -139,7 +186,7 @@ test('agents are listed, fresh on request', async () => {
   const calls: string[] = [];
   const handle = withLocalAgentRoutes(
     () => Promise.reject(new Error('the BFF must not be called')),
-    createLocalAgentHandler({ protocol: 1, agents: fakeAgents(calls) })
+    createLocalAgentHandler({ protocol: 1, agents: fakeAgents(calls), chats: fakeChats() })
   );
 
   const listed = await send(handle, '/agents');
@@ -155,7 +202,7 @@ test('an agent is turned on and off only with a boolean', async () => {
   const calls: string[] = [];
   const handle = withLocalAgentRoutes(
     () => Promise.reject(new Error('the BFF must not be called')),
-    createLocalAgentHandler({ protocol: 1, agents: fakeAgents(calls) })
+    createLocalAgentHandler({ protocol: 1, agents: fakeAgents(calls), chats: fakeChats() })
   );
 
   const on = await send(handle, '/agents/claude-code', 'PUT', { enabled: true });
@@ -174,7 +221,7 @@ test('the program location is chosen or reset by action, never by a path from th
   const calls: string[] = [];
   const handle = withLocalAgentRoutes(
     () => Promise.reject(new Error('the BFF must not be called')),
-    createLocalAgentHandler({ protocol: 1, agents: fakeAgents(calls) })
+    createLocalAgentHandler({ protocol: 1, agents: fakeAgents(calls), chats: fakeChats() })
   );
 
   const refused = await send(handle, '/agents/claude-code/path', 'POST', { action: 'choose', path: '/bin/sh' });
@@ -188,4 +235,73 @@ test('the program location is chosen or reset by action, never by a path from th
   assert.equal((await send(handle, '/agents/claude-code/other', 'POST', { action: 'reset' })).status, 404);
   assert.equal((await send(handle, '/agents/', 'GET')).status, 404);
   assert.deepEqual(calls, ['choosePath:claude-code', 'resetPath:claude-code']);
+});
+
+test('chat routes mirror the cloud chat API', async () => {
+  const calls: string[] = [];
+  const handle = withLocalAgentRoutes(
+    () => Promise.reject(new Error('the BFF must not be called')),
+    createLocalAgentHandler({ protocol: 1, agents: fakeAgents(), chats: fakeChats(calls) })
+  );
+
+  const started = await send(handle, '/chats', 'POST', {
+    message: { content: 'hi' },
+    modelId: 'local-agent/claude-code',
+  });
+
+  assert.equal(started.status, 200);
+  assert.deepEqual(await started.json(), { chat: { id: 'local-1' }, turn: { workflowRunId: 'run-1' } });
+
+  const refused = await send(handle, '/chats', 'POST', { message: { content: 'refuse' }, modelId: 'x' });
+
+  assert.equal(refused.status, 409);
+  assert.deepEqual(await refused.json(), { error: 'Turn on Claude Code in Local agents first.' });
+  assert.equal((await send(handle, '/chats', 'GET')).status, 405);
+  assert.equal(
+    (
+      await send(handle, '/chats', 'POST', {
+        message: { content: 'hi', attachments: [{ url: 'x' }] },
+        modelId: 'local-agent/claude-code',
+      })
+    ).status,
+    409
+  );
+  assert.equal(
+    (await send(handle, '/chats/local-1/messages', 'POST', { content: 'hi', imageGeneration: {} })).status,
+    409
+  );
+
+  assert.deepEqual(await (await send(handle, '/chats/local-1')).json(), { messages: [] });
+  assert.deepEqual(await (await send(handle, '/chats/local-1?view=status')).json(), { latestMessage: null });
+  assert.equal((await send(handle, '/chats/local-2')).status, 404);
+
+  assert.deepEqual(await (await send(handle, '/chats/local-1/messages', 'POST', { content: 'next' })).json(), {
+    workflowRunId: 'run-2',
+  });
+  assert.deepEqual(await (await send(handle, '/chats/local-1/follow-ups', 'POST', { content: 'more' })).json(), {
+    turn: { workflowRunId: 'run-2' },
+  });
+  assert.equal((await send(handle, '/chats/local-2/messages', 'POST', { content: 'next' })).status, 404);
+
+  const stream = await send(handle, '/chats/local-1/stream?workflowRunId=run-1&wire=2&startIndex=3');
+
+  assert.equal(stream.headers.get('x-flexkit-stream-version'), '2');
+  assert.equal(await stream.text(), 'frames');
+  assert.equal((await send(handle, '/chats/local-1/stream?workflowRunId=run-1&startIndex=-1')).status, 400);
+  assert.equal((await send(handle, '/chats/local-2/stream?workflowRunId=run-1')).status, 404);
+
+  assert.deepEqual(await (await send(handle, '/chats/local-1/stop', 'POST')).json(), { message: { id: 'm' } });
+  assert.equal((await send(handle, '/chats/local-1/stop', 'GET')).status, 405);
+  assert.equal((await send(handle, '/chats/local-1/nope', 'POST')).status, 404);
+  assert.equal((await send(handle, '/chats/local-1/stop/more', 'POST')).status, 404);
+  assert.deepEqual(calls, [
+    'start:abcdefghij:hi:local-agent/claude-code',
+    'start:abcdefghij:refuse:x',
+    'send:local-1:next',
+    'send:local-1:more',
+    'send:local-2:next',
+    'stream:local-1:run-1:3',
+    'stream:local-2:run-1:0',
+    'stop:local-1',
+  ]);
 });

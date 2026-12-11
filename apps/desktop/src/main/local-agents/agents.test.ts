@@ -42,10 +42,12 @@ function fakeDeps(
   };
 }
 
-const claudeProgram = (signedIn: boolean) => (args: string[]): LocalAgentCommandResult =>
-  args[0] === '--version'
-    ? { code: 0, stdout: '2.1.341 (Claude Code)\n' }
-    : { code: signedIn ? 0 : 1, stdout: JSON.stringify({ loggedIn: signedIn, email: 'person@example.com' }) };
+const claudeProgram =
+  (signedIn: boolean) =>
+  (args: string[]): LocalAgentCommandResult =>
+    args[0] === '--version'
+      ? { code: 0, stdout: '2.1.341 (Claude Code)\n' }
+      : { code: signedIn ? 0 : 1, stdout: JSON.stringify({ loggedIn: signedIn, email: 'person@example.com' }) };
 
 test('versions are read from what the programs print', () => {
   assert.equal(parseAgentVersion('2.1.341 (Claude Code)\n'), '2.1.341');
@@ -67,8 +69,7 @@ test('sign-in is read from the status command, not from credentials', () => {
 });
 
 test("the login shell's PATH is read between marks, with the app's PATH as the fallback", async () => {
-  const shell = (stdout: string): DetectDeps =>
-    fakeDeps({ '/bin/zsh': () => ({ code: 0, stdout }) });
+  const shell = (stdout: string): DetectDeps => fakeDeps({ '/bin/zsh': () => ({ code: 0, stdout }) });
 
   assert.equal(await readShellPath(shell('motd\n__FLEXKIT_PATH__/a:/b__FLEXKIT_PATH__')), '/a:/b');
   assert.equal(await readShellPath(shell('no marks')), '/usr/bin');
@@ -111,7 +112,10 @@ test('a missing, relative or broken program is not installed', async () => {
     missing
   );
   assert.deepEqual(
-    await detectAgent(claude, { dirs: ['/custom'], deps: fakeDeps({ '/custom/claude': () => ({ code: 127, stdout: '' }) }) }),
+    await detectAgent(claude, {
+      dirs: ['/custom'],
+      deps: fakeDeps({ '/custom/claude': () => ({ code: 127, stdout: '' }) }),
+    }),
     missing
   );
 });
@@ -135,7 +139,9 @@ test('stored settings keep only well-formed entries for known agents', () => {
     IDS
   );
 
-  assert.deepEqual(parsed, { agents: { 'claude-code': { enabled: true, path: '/picked/claude' }, codex: { enabled: false } } });
+  assert.deepEqual(parsed, {
+    agents: { 'claude-code': { enabled: true, path: '/picked/claude' }, codex: { enabled: false } },
+  });
   assert.deepEqual(parseLocalAgentSettings('not json', IDS), { agents: {} });
   assert.deepEqual(parseLocalAgentSettings('{"agents":[]}', IDS), { agents: {} });
   assert.deepEqual(parseLocalAgentSettings('null', IDS), { agents: {} });
@@ -150,11 +156,16 @@ test('settings persist, are private to the person, and nothing is on by default'
 
     assert.deepEqual(await store.read(), { agents: {} });
 
-    await Promise.all([store.update('claude-code', { enabled: true }), store.update('codex', { path: '/picked/codex' })]);
+    await Promise.all([
+      store.update('claude-code', { enabled: true }),
+      store.update('codex', { path: '/picked/codex' }),
+    ]);
 
     const reopened = await createLocalAgentSettingsStore(file, IDS).read();
 
-    assert.deepEqual(reopened, { agents: { 'claude-code': { enabled: true }, codex: { enabled: false, path: '/picked/codex' } } });
+    assert.deepEqual(reopened, {
+      agents: { 'claude-code': { enabled: true }, codex: { enabled: false, path: '/picked/codex' } },
+    });
     assert.equal((await stat(file)).mode & 0o777, 0o600);
     assert.equal(JSON.parse(await readFile(file, 'utf8')).version, 1);
 
@@ -176,7 +187,10 @@ async function withService(
   }) => Promise<void>
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'flexkit-local-agents-'));
-  const deps = fakeDeps({ '/bin/zsh': () => ({ code: 0, stdout: '__FLEXKIT_PATH__/custom__FLEXKIT_PATH__' }), ...programs });
+  const deps = fakeDeps({
+    '/bin/zsh': () => ({ code: 0, stdout: '__FLEXKIT_PATH__/custom__FLEXKIT_PATH__' }),
+    ...programs,
+  });
   const pick = { next: null as string | null };
   const clock = { now: 1_000_000 };
 
@@ -200,10 +214,34 @@ test('the list reports every agent without account details, and nothing starts e
     const agents = await service.list();
 
     assert.deepEqual(
-      agents.map(({ id, enabled, installed, signedIn, version, path, customPath }) => ({ id, enabled, installed, signedIn, version, path, customPath })),
+      agents.map(({ id, enabled, installed, signedIn, version, path, customPath }) => ({
+        id,
+        enabled,
+        installed,
+        signedIn,
+        version,
+        path,
+        customPath,
+      })),
       [
-        { id: 'claude-code', enabled: false, installed: true, signedIn: true, version: '2.1.341', path: '/custom/claude', customPath: false },
-        { id: 'codex', enabled: false, installed: false, signedIn: false, version: null, path: null, customPath: false },
+        {
+          id: 'claude-code',
+          enabled: false,
+          installed: true,
+          signedIn: true,
+          version: '2.1.341',
+          path: '/custom/claude',
+          customPath: false,
+        },
+        {
+          id: 'codex',
+          enabled: false,
+          installed: false,
+          signedIn: false,
+          version: null,
+          path: null,
+          customPath: false,
+        },
       ]
     );
     assert.ok(!JSON.stringify(agents).includes('person@example.com'));
@@ -238,32 +276,38 @@ test('only an installed agent can be turned on', async () => {
 });
 
 test('a picked program must answer as the agent, and resetting it goes back to the lookup', async () => {
-  await withService({ '/picked/codex': (args) => ({ code: 0, stdout: args[0] === '--version' ? 'codex-cli 0.163.0' : '' }), '/bin/ls': () => ({ code: 2, stdout: '' }) }, async ({ service, pick }) => {
-    pick.next = '/bin/ls';
-    await assert.rejects(service.choosePath('codex'), LocalAgentRefusal);
-    assert.equal((await service.list())[1]?.customPath, false);
+  await withService(
+    {
+      '/picked/codex': (args) => ({ code: 0, stdout: args[0] === '--version' ? 'codex-cli 0.163.0' : '' }),
+      '/bin/ls': () => ({ code: 2, stdout: '' }),
+    },
+    async ({ service, pick }) => {
+      pick.next = '/bin/ls';
+      await assert.rejects(service.choosePath('codex'), LocalAgentRefusal);
+      assert.equal((await service.list())[1]?.customPath, false);
 
-    pick.next = null;
-    assert.equal((await service.choosePath('codex'))?.installed, false);
+      pick.next = null;
+      assert.equal((await service.choosePath('codex'))?.installed, false);
 
-    pick.next = '/picked/codex';
+      pick.next = '/picked/codex';
 
-    const picked = await service.choosePath('codex');
+      const picked = await service.choosePath('codex');
 
-    assert.deepEqual(
-      { installed: picked?.installed, path: picked?.path, customPath: picked?.customPath, version: picked?.version },
-      { installed: true, path: '/picked/codex', customPath: true, version: '0.163.0' }
-    );
+      assert.deepEqual(
+        { installed: picked?.installed, path: picked?.path, customPath: picked?.customPath, version: picked?.version },
+        { installed: true, path: '/picked/codex', customPath: true, version: '0.163.0' }
+      );
 
-    await service.setEnabled('codex', true);
+      await service.setEnabled('codex', true);
 
-    const reset = await service.resetPath('codex');
+      const reset = await service.resetPath('codex');
 
-    assert.deepEqual(
-      { installed: reset?.installed, customPath: reset?.customPath, enabled: reset?.enabled },
-      { installed: false, customPath: false, enabled: false }
-    );
-    assert.equal(await service.choosePath('unknown'), null);
-    assert.equal(await service.resetPath('unknown'), null);
-  });
+      assert.deepEqual(
+        { installed: reset?.installed, customPath: reset?.customPath, enabled: reset?.enabled },
+        { installed: false, customPath: false, enabled: false }
+      );
+      assert.equal(await service.choosePath('unknown'), null);
+      assert.equal(await service.resetPath('unknown'), null);
+    }
+  );
 });
