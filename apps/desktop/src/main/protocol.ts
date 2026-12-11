@@ -102,8 +102,14 @@ function serveFile(path: string, cacheable: boolean): Response {
  * content could plant. Downloads (a link to an artifact) stay possible.
  * This stands in for the cookie and same-origin rules a browser applies to
  * the hosted Studio.
+ *
+ * `isScriptOnly` names further paths that answer script only: routes that act
+ * on this machine, which an image or a link must never be able to trigger.
  */
-export function restrictApiToStudio(isStudioWebContents: (webContentsId: number | undefined) => boolean): void {
+export function restrictApiToStudio(
+  isStudioWebContents: (webContentsId: number | undefined) => boolean,
+  isScriptOnly?: (pathname: string) => boolean
+): void {
   const apiPrefix = `${APP_ORIGIN}/api/`;
   // Every route that reads or writes the session (see the BFF core).
   const sessionPaths = new Set(['/api/flexkit/get-token', '/api/flexkit/set-token', '/api/flexkit/logout', '/api/flexkit/-/auth/logout']);
@@ -117,7 +123,8 @@ export function restrictApiToStudio(isStudioWebContents: (webContentsId: number 
 
     const { pathname } = new URL(details.url);
     const isScript = details.resourceType === 'xhr';
-    const allowed = isStudioWebContents(details.webContentsId) && (isScript || !sessionPaths.has(pathname));
+    const scriptOnly = sessionPaths.has(pathname) || isScriptOnly?.(pathname) === true;
+    const allowed = isStudioWebContents(details.webContentsId) && (isScript || !scriptOnly);
 
     if (!allowed && process.env.FLEXKIT_DEBUG_PROTOCOL) {
       console.log('[protocol] blocked', details.resourceType, 'from', details.webContentsId, pathname);

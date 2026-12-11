@@ -3,8 +3,10 @@ import { join } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron';
 import contextMenu from 'electron-context-menu';
 import { completeDesktopLogin, createFlexkitElectronHandler } from '@flexkit/studio/electron';
-import { APP_ORIGIN, APP_SCHEME, IPC, LOGIN_CALLBACK_HOST } from './constants';
+import { APP_ORIGIN, APP_SCHEME, IPC, LOCAL_AGENTS_PROTOCOL, LOGIN_CALLBACK_HOST } from './constants';
 import { getLaunchUrl, setupDeepLinks } from './deep-link';
+import { isLocalAgentsEnabled } from './local-agents/flag';
+import { createLocalAgentHandler, matchLocalAgentPath, withLocalAgentRoutes } from './local-agents/routes';
 import { clearLoginState, expectedLoginState, prepareExternalUrl } from './login-state';
 import { buildApplicationMenu } from './menu';
 import { setupPermissions } from './permissions';
@@ -30,7 +32,12 @@ if (__FLEXKIT_DOMAIN__ === 'flexkit.test') {
 }
 
 const sessionStore = createSessionStore();
-const handleApi = createFlexkitElectronHandler({ sessionStore });
+const handleBff = createFlexkitElectronHandler({ sessionStore });
+// Unreleased: without `FLEXKIT_LOCAL_AGENTS=1` the BFF is the whole API, as before.
+const localAgents = isLocalAgentsEnabled();
+const handleApi = localAgents
+  ? withLocalAgentRoutes(handleBff, createLocalAgentHandler({ protocol: LOCAL_AGENTS_PROTOCOL }))
+  : handleBff;
 
 let mainWindow: BrowserWindow | null = null;
 let pendingUrl = getLaunchUrl();
@@ -200,7 +207,7 @@ function handleOsUrl(url: string): void {
 }
 
 function createWindow(): BrowserWindow {
-  const window = createStudioWindow({ version: app.getVersion(), prepareExternalUrl });
+  const window = createStudioWindow({ version: app.getVersion(), prepareExternalUrl, localAgents });
 
   mainWindow = window;
 
@@ -232,7 +239,10 @@ if (setupDeepLinks(handleOsUrl, () => {
     });
 
     setupPermissions();
-    restrictApiToStudio((webContentsId) => webContentsId !== undefined && webContentsId === getWindow()?.webContents.id);
+    restrictApiToStudio(
+      (webContentsId) => webContentsId !== undefined && webContentsId === getWindow()?.webContents.id,
+      localAgents ? (pathname) => matchLocalAgentPath(pathname) !== null : undefined
+    );
 
     contextMenu({ showSearchWithGoogle: false, showLookUpSelection: process.platform === 'darwin' });
 

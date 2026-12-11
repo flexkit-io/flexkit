@@ -20,3 +20,7 @@ export const IPC = {
 export const VERSION_ARGUMENT = '--flexkit-version=';
 /** Argument the preload reads the Flexkit domain from (`--flexkit-domain=flexkit.io`). */
 export const DOMAIN_ARGUMENT = '--flexkit-domain=';
+/** Argument that tells the preload local agents are on (the app was started with `FLEXKIT_LOCAL_AGENTS=1`). */
+export const LOCAL_AGENTS_ARGUMENT = '--flexkit-local-agents';
+/** Version of the local agent routes, reported on the bridge and by `/local-agent/status`. */
+export const LOCAL_AGENTS_PROTOCOL = 1;

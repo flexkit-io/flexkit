@@ -32,6 +32,8 @@ open "flexkit://app/<projectId>/desk"
 
 `FLEXKIT_DEBUG_PROTOCOL=1` logs the requests the scheme serves, navigations and deep links (never the login code).
 
+`FLEXKIT_LOCAL_AGENTS=1` turns on local agents, an unreleased feature that runs the person's own Claude Code or Codex. With it the main process answers `/api/flexkit/<projectId>/local-agent/*` itself (`src/main/local-agents`) and the bridge gains `localAgents`; without it neither exists. Its logic that needs no Electron is tested with `pnpm --filter desktop test`; test files import their subjects with the `.ts` extension, and those modules have no relative imports, so Node runs them as they are.
+
 Studio UI changes are made in `packages/flexkit-studio` as usual (`pnpm --filter @flexkit/studio build` for the running app to pick them up); for day-to-day Studio development keep using `apps/next-16`.
 
 ## Release
