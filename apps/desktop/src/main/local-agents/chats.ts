@@ -74,9 +74,10 @@ export interface ChatStatus {
 interface StoredChat {
   version: 1;
   agentId: string;
-  /** The conversation's id in the agent's own session store. */
-  sessionId: string;
-  sessionStarted: boolean;
+  /** The conversation's id in the agent's own session store; null until its first turn has begun one. */
+  sessionId: string | null;
+  /** Written by earlier versions, which named the session before it existed. */
+  sessionStarted?: boolean;
   chat: Chat;
   messages: ChatMessage[];
 }
@@ -192,6 +193,12 @@ export function createLocalAgentChats({
       return null;
     }
 
+    if (stored.sessionStarted === false) {
+      stored.sessionId = null;
+    }
+
+    delete stored.sessionStarted;
+
     // A reply still marked as being written with no turn running was cut off by the app closing.
     const active = runs.get(chatId);
     let repaired = false;
@@ -288,7 +295,6 @@ export function createLocalAgentChats({
       cwd,
       env: agentEnv(env, target.searchPath),
       sessionId: stored.sessionId,
-      resume: stored.sessionStarted,
       prompt: content,
       onChunk: (chunk) => {
         applyChunk(run.parts, open, chunk);
@@ -304,7 +310,7 @@ export function createLocalAgentChats({
       // A stopped reply is kept as far as it got, like any finished one.
       assistantMessage.status = outcome.status === 'failed' ? 'failed' : 'complete';
       assistantMessage.error = outcome.error;
-      stored.sessionStarted ||= outcome.sessionStarted;
+      stored.sessionId = outcome.sessionId ?? stored.sessionId;
       stored.chat.updatedAt = finishedAt;
 
       try {
@@ -350,8 +356,7 @@ export function createLocalAgentChats({
       const stored: StoredChat = {
         version: 1,
         agentId,
-        sessionId: randomUUID(),
-        sessionStarted: false,
+        sessionId: null,
         chat: {
           createdAt: at,
           id: `local-${randomUUID()}`,

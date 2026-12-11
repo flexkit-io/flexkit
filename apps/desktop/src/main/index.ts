@@ -8,6 +8,7 @@ import { getLaunchUrl, setupDeepLinks } from './deep-link';
 import { LOCAL_AGENTS } from './local-agents/catalog.ts';
 import { createLocalAgentChats } from './local-agents/chats.ts';
 import { claudeCodeDriver } from './local-agents/claude-code.ts';
+import { codexDriver } from './local-agents/codex.ts';
 import { defaultDetectDeps } from './local-agents/detect.ts';
 import { isLocalAgentsEnabled } from './local-agents/flag.ts';
 import { createLocalAgentHandler, matchLocalAgentPath, withLocalAgentRoutes } from './local-agents/routes.ts';
@@ -72,7 +73,7 @@ function createLocalAgents(): { handle: LocalAgentHandler; shutdown: () => void 
     dir: join(root, 'chats'),
     workspaceDir: (projectId) => join(root, 'workspaces', projectId),
     launch: agents.launch,
-    drivers: { 'claude-code': claudeCodeDriver },
+    drivers: { 'claude-code': claudeCodeDriver, codex: codexDriver },
     env: process.env,
   });
 

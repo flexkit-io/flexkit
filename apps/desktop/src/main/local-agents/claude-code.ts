@@ -7,6 +7,7 @@
  * the app never reads it.
  */
 
+import { randomUUID } from 'node:crypto';
 import { runTurnProcess } from './driver.ts';
 import type { AgentDriver, ChatChunk, TurnTranslator } from './driver.ts';
 
@@ -59,7 +60,7 @@ function resultError(event: { [key: string]: unknown }): string {
  * blocks become text and reasoning parts; everything else is skipped, and a
  * line that is not JSON is ignored rather than ending the turn.
  */
-export function createClaudeCodeTranslator(): TurnTranslator {
+export function createClaudeCodeTranslator(sessionId: string): TurnTranslator {
   let message = 0;
   let sessionStarted = false;
   let result: { status: 'complete' | 'failed'; error: string | null } | null = null;
@@ -163,16 +164,20 @@ export function createClaudeCodeTranslator(): TurnTranslator {
     },
     end: closeAll,
     result: () => result,
-    sessionStarted: () => sessionStarted,
+    sessionId: () => (sessionStarted ? sessionId : null),
   };
 }
 
 export const claudeCodeDriver: AgentDriver = {
-  start: (input) =>
-    runTurnProcess({
+  start: (input) => {
+    // Claude Code lets the caller name a new session.
+    const sessionId = input.sessionId ?? randomUUID();
+
+    return runTurnProcess({
       input,
-      args: claudeCodeArgs(input),
-      translator: createClaudeCodeTranslator(),
+      args: claudeCodeArgs({ sessionId, resume: input.sessionId !== null }),
+      translator: createClaudeCodeTranslator(sessionId),
       name: 'Claude Code',
-    }),
+    });
+  },
 };

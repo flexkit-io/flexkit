@@ -19,8 +19,8 @@ export interface TurnOutcome {
   status: 'complete' | 'failed' | 'interrupted';
   /** Shown to the person when the turn failed. */
   error: string | null;
-  /** The program created or continued its session, so the next turn resumes it. */
-  sessionStarted: boolean;
+  /** The conversation's id in the program's own session store, once it has one; the next turn resumes it. */
+  sessionId: string | null;
 }
 
 export interface TurnInput {
@@ -29,10 +29,8 @@ export interface TurnInput {
   /** The folder it runs in. */
   cwd: string;
   env: NodeJS.ProcessEnv;
-  /** The conversation's id in the program's own session store. */
-  sessionId: string;
-  /** False for the conversation's first turn, true to continue it. */
-  resume: boolean;
+  /** The session to continue; null for the conversation's first turn. */
+  sessionId: string | null;
   prompt: string;
   onChunk: (chunk: ChatChunk) => void;
 }
@@ -55,7 +53,8 @@ export interface TurnTranslator {
   end: () => ChatChunk[];
   /** What the program itself reported about the turn, if it got that far. */
   result: () => { status: 'complete' | 'failed'; error: string | null } | null;
-  sessionStarted: () => boolean;
+  /** The session the program reported, or null if it never got one. */
+  sessionId: () => string | null;
 }
 
 /** How long a program gets to stop after an interrupt before it is ended. */
@@ -138,19 +137,19 @@ export function runTurnProcess({
       emit(translator.end());
 
       const result = translator.result();
-      const sessionStarted = translator.sessionStarted();
+      const sessionId = translator.sessionId();
 
       if (interrupted) {
-        resolve({ status: 'interrupted', error: null, sessionStarted });
+        resolve({ status: 'interrupted', error: null, sessionId });
       } else if (result) {
-        resolve({ ...result, sessionStarted });
+        resolve({ ...result, sessionId });
       } else {
         const detail = exit.failure ?? stderr.trim().split('\n').pop() ?? '';
 
         resolve({
           status: 'failed',
           error: detail ? `${name} stopped before it replied: ${detail}` : `${name} stopped before it replied.`,
-          sessionStarted,
+          sessionId,
         });
       }
     }

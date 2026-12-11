@@ -68,7 +68,7 @@ export const LOCAL_AGENTS: readonly LocalAgentDefinition[] = [
     isSignedIn: ({ code }) => code === 0,
     signInCommand: 'codex login',
     installUrl: 'https://developers.openai.com/codex',
-    chat: false,
+    chat: true,
   },
 ];
 

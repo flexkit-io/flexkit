@@ -7,6 +7,7 @@ import { LOCAL_AGENTS } from './catalog.ts';
 import { createLocalAgentChats, LOCAL_MODEL_PREFIX } from './chats.ts';
 import type { LocalAgentChats } from './chats.ts';
 import { claudeCodeArgs, claudeCodeDriver, createClaudeCodeTranslator } from './claude-code.ts';
+import { codexArgs, codexDriver, createCodexTranslator } from './codex.ts';
 import { agentEnv } from './driver.ts';
 import { LocalAgentRefusal } from './service.ts';
 
@@ -57,7 +58,7 @@ test("the environment keeps the person's settings and drops the marks of a paren
 });
 
 test('text and thinking become chat chunks; everything else is skipped', () => {
-  const translator = createClaudeCodeTranslator();
+  const translator = createClaudeCodeTranslator('s');
   const chunks = [
     JSON.stringify({ type: 'system', subtype: 'init', session_id: 's' }),
     'not json',
@@ -97,11 +98,11 @@ test('text and thinking become chat chunks; everything else is skipped', () => {
   ]);
   assert.deepEqual(translator.end(), []);
   assert.deepEqual(translator.result(), { status: 'complete', error: null });
-  assert.equal(translator.sessionStarted(), true);
+  assert.equal(translator.sessionId(), 's');
 });
 
 test('a turn the program could not finish reports its reason', () => {
-  const failed = createClaudeCodeTranslator();
+  const failed = createClaudeCodeTranslator('s');
 
   failed.push(
     JSON.stringify({
@@ -113,12 +114,12 @@ test('a turn the program could not finish reports its reason', () => {
   );
   assert.deepEqual(failed.result(), { status: 'failed', error: 'No conversation found' });
 
-  const signedOut = createClaudeCodeTranslator();
+  const signedOut = createClaudeCodeTranslator('s');
 
   signedOut.push(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: 'Please run /login' }));
   assert.deepEqual(signedOut.result(), { status: 'failed', error: 'Please run /login' });
-  assert.equal(signedOut.sessionStarted(), false);
-  assert.equal(createClaudeCodeTranslator().result(), null);
+  assert.equal(signedOut.sessionId(), null);
+  assert.equal(createClaudeCodeTranslator('s').result(), null);
 });
 
 /** A stand-in program: a shell script that prints `stream-json` lines the way Claude Code does. */
@@ -136,10 +137,14 @@ async function withChats(
     dir: join(dir, 'chats'),
     workspaceDir: (projectId) => join(dir, 'workspaces', projectId),
     launch: (id) =>
-      id === CLAUDE.id
-        ? Promise.resolve({ definition: CLAUDE, path: program, searchPath: '/usr/bin:/bin' })
-        : Promise.reject(new LocalAgentRefusal('Turn on that agent in Local agents first.')),
-    drivers: { 'claude-code': claudeCodeDriver },
+      id === 'missing'
+        ? Promise.reject(new LocalAgentRefusal('Turn on that agent in Local agents first.'))
+        : Promise.resolve({
+            definition: LOCAL_AGENTS.find((agent) => agent.id === id) ?? CLAUDE,
+            path: program,
+            searchPath: '/usr/bin:/bin',
+          }),
+    drivers: { 'claude-code': claudeCodeDriver, codex: codexDriver },
     env: { PATH: '/usr/bin:/bin' },
   });
 
@@ -237,7 +242,7 @@ test('a chat needs a message and an agent that is turned on', async () => {
     await assert.rejects(chats.start('project1', { content: 5, modelId: MODEL }), LocalAgentRefusal);
     await assert.rejects(chats.start('project1', { content: 'hi', modelId: 'auto' }), LocalAgentRefusal);
     await assert.rejects(
-      chats.start('project1', { content: 'hi', modelId: `${LOCAL_MODEL_PREFIX}codex` }),
+      chats.start('project1', { content: 'hi', modelId: `${LOCAL_MODEL_PREFIX}missing` }),
       LocalAgentRefusal
     );
   });
@@ -297,5 +302,100 @@ exec sleep 30
 
     assert.equal(frames.at(-1)?.chunk.type, 'finish');
     assert.equal(await chats.stop('project1', 'local-00000000-0000-0000-0000-000000000000'), null);
+  });
+});
+
+test("a Codex turn starts a session first and resumes it afterwards, with tools and the person's setup off", () => {
+  const first = codexArgs({ sessionId: null });
+  const later = codexArgs({ sessionId: 'thread-1' });
+
+  assert.deepEqual(first.slice(0, 2), ['exec', '--json']);
+  assert.deepEqual(later.slice(0, 3), ['exec', 'resume', '--json']);
+  assert.equal(first.at(-1), '-');
+  assert.deepEqual(later.slice(-2), ['thread-1', '-']);
+
+  for (const args of [first, later]) {
+    assert.ok(args.includes('--ignore-user-config') && args.includes('--ignore-rules'));
+    assert.equal(args[args.indexOf('-c') + 1], 'sandbox_mode="read-only"');
+
+    for (const feature of ['apps', 'plugins', 'hooks', 'shell_tool', 'unified_exec', 'browser_use', 'computer_use']) {
+      assert.equal(args[args.indexOf(feature) - 1], '--disable', feature);
+    }
+
+    assert.ok(!args.some((arg) => arg.includes('dangerously')));
+  }
+});
+
+test('Codex messages and reasoning become chat chunks, and it reports its own session', () => {
+  const translator = createCodexTranslator();
+
+  assert.equal(translator.sessionId(), null);
+
+  const chunks = [
+    '{"type":"thread.started","thread_id":"thread-1"}',
+    '{"type":"turn.started"}',
+    'not json',
+    '{"type":"item.completed","item":{"id":"item_0","type":"reasoning","text":"hm"}}',
+    '{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"ls"}}',
+    '{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"ls","aggregated_output":"x"}}',
+    '{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"Hello"}}',
+    '{"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":""}}',
+    '{"type":"turn.completed","usage":{}}',
+  ].flatMap((line) => translator.push(line));
+
+  assert.deepEqual(chunks, [
+    { type: 'reasoning-start', id: 'reasoning-1' },
+    { type: 'reasoning-delta', id: 'reasoning-1', delta: 'hm' },
+    { type: 'reasoning-end', id: 'reasoning-1' },
+    { type: 'text-start', id: 'text-2' },
+    { type: 'text-delta', id: 'text-2', delta: 'Hello' },
+    { type: 'text-end', id: 'text-2' },
+  ]);
+  assert.deepEqual(translator.result(), { status: 'complete', error: null });
+  assert.equal(translator.sessionId(), 'thread-1');
+});
+
+test('a failed Codex turn reports its reason', () => {
+  const failed = createCodexTranslator();
+
+  failed.push('{"type":"error","message":"Reconnecting... 1/5"}');
+  assert.equal(failed.result(), null);
+  failed.push('{"type":"turn.failed","error":{"message":"usage limit reached"}}');
+  assert.deepEqual(failed.result(), { status: 'failed', error: 'usage limit reached' });
+
+  const bare = createCodexTranslator();
+
+  bare.push('{"type":"error","message":"stream disconnected"}');
+  bare.push('{"type":"turn.failed"}');
+  assert.deepEqual(bare.result(), { status: 'failed', error: 'stream disconnected' });
+});
+
+test('a Codex chat resumes the session Codex named', async () => {
+  const codex = `
+prompt=$(cat)
+echo '{"type":"thread.started","thread_id":"thread-9"}'
+echo '{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"You said: '"$prompt"'"}}'
+echo '{"type":"turn.completed","usage":{}}'
+`;
+
+  await withChats(codex, async ({ chats, argsOf }) => {
+    const { chat, turn } = await chats.start('project1', { content: 'hello', modelId: `${LOCAL_MODEL_PREFIX}codex` });
+    const frames = await readStream(chats.stream(chat.id, turn.workflowRunId, 0));
+
+    assert.deepEqual(
+      frames.map((frame) => frame.chunk.type),
+      ['text-start', 'text-delta', 'text-end', 'finish']
+    );
+
+    const next = await chats.send('project1', chat.id, { content: 'again' });
+
+    assert.ok(next);
+    await readStream(chats.stream(chat.id, next.workflowRunId, 0));
+    assert.equal((await chats.detail('project1', chat.id))?.messages[3]?.textContent, 'You said: again');
+
+    const [first, second] = await argsOf();
+
+    assert.match(first ?? '', /^exec --json .* -$/);
+    assert.match(second ?? '', /^exec resume --json .* thread-9 -$/);
   });
 });

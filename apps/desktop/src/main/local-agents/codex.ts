@@ -1,0 +1,139 @@
+/**
+ * The Codex driver: one `codex exec --json` process per turn, printing its
+ * events as lines of JSON.
+ *
+ * Codex names the session itself and reports it in its first event; later
+ * turns continue it with `codex exec resume`. Codex keeps the conversation in
+ * its own session store; the app never reads it.
+ *
+ * `codex exec` prints each message whole when it is finished, so a reply
+ * arrives in pieces the size of a message rather than word by word.
+ */
+
+import { runTurnProcess } from './driver.ts';
+import type { AgentDriver, ChatChunk, TurnTranslator } from './driver.ts';
+
+/**
+ * Features that give Codex something to act with or load the person's own
+ * additions. All are off for now: a local agent starts with no tools (checked
+ * on 0.163.0, where `--ignore-user-config` alone still connected the MCP
+ * servers of the person's apps).
+ */
+const DISABLED_FEATURES = [
+  'apps',
+  'plugins',
+  'remote_plugin',
+  'hooks',
+  'shell_tool',
+  'unified_exec',
+  'browser_use',
+  'browser_use_external',
+  'in_app_browser',
+  'computer_use',
+  'image_generation',
+  'multi_agent',
+  'skill_search',
+  'tool_suggest',
+  'goals',
+  'worktrees',
+];
+
+/**
+ * The arguments of a turn; the prompt is read from standard input (`-`).
+ *
+ * `--ignore-user-config` and `--ignore-rules` leave the person's config and
+ * rules out; sign-in still comes from their own Codex home. The sandbox is
+ * read-only as a second guard behind the tools being off.
+ */
+export function codexArgs({ sessionId }: { sessionId: string | null }): string[] {
+  return [
+    'exec',
+    ...(sessionId === null ? [] : ['resume']),
+    '--json',
+    '--ignore-user-config',
+    '--ignore-rules',
+    '--skip-git-repo-check',
+    '-c',
+    'sandbox_mode="read-only"',
+    ...DISABLED_FEATURES.flatMap((feature) => ['--disable', feature]),
+    ...(sessionId === null ? [] : [sessionId]),
+    '-',
+  ];
+}
+
+function isRecord(value: unknown): value is { [key: string]: unknown } {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function messageOf(value: unknown): string | null {
+  if (typeof value === 'string' && value.trim()) {
+    return value;
+  }
+
+  return isRecord(value) ? messageOf(value.message) : null;
+}
+
+/**
+ * Turns Codex's JSON events into chat chunks. Finished messages become text
+ * parts and reasoning summaries reasoning parts; everything else is skipped,
+ * and a line that is not JSON is ignored rather than ending the turn.
+ */
+export function createCodexTranslator(): TurnTranslator {
+  let sessionId: string | null = null;
+  let parts = 0;
+  let error: string | null = null;
+  let result: { status: 'complete' | 'failed'; error: string | null } | null = null;
+
+  return {
+    push: (line) => {
+      let event: unknown;
+
+      try {
+        event = JSON.parse(line);
+      } catch {
+        return [];
+      }
+
+      if (!isRecord(event)) {
+        return [];
+      }
+
+      if (event.type === 'thread.started' && typeof event.thread_id === 'string') {
+        sessionId = event.thread_id;
+      } else if (event.type === 'turn.completed') {
+        result = { status: 'complete', error: null };
+      } else if (event.type === 'turn.failed') {
+        result = { status: 'failed', error: messageOf(event.error) ?? error ?? 'Codex could not finish the reply.' };
+      } else if (event.type === 'error') {
+        // Codex also reports retries this way; only a failed turn makes it the outcome.
+        error = messageOf(event.message) ?? error;
+      } else if (event.type === 'item.completed' && isRecord(event.item) && typeof event.item.text === 'string') {
+        const kind =
+          event.item.type === 'agent_message' ? 'text' : event.item.type === 'reasoning' ? 'reasoning' : null;
+
+        if (kind && event.item.text) {
+          parts += 1;
+
+          const id = `${kind}-${parts.toString()}`;
+          const chunks: ChatChunk[] = [
+            { type: `${kind}-start`, id },
+            { type: `${kind}-delta`, id, delta: event.item.text },
+            { type: `${kind}-end`, id },
+          ];
+
+          return chunks;
+        }
+      }
+
+      return [];
+    },
+    end: () => [],
+    result: () => result,
+    sessionId: () => sessionId,
+  };
+}
+
+export const codexDriver: AgentDriver = {
+  start: (input) =>
+    runTurnProcess({ input, args: codexArgs(input), translator: createCodexTranslator(), name: 'Codex' }),
+};
