@@ -5,8 +5,12 @@ import contextMenu from 'electron-context-menu';
 import { completeDesktopLogin, createFlexkitElectronHandler } from '@flexkit/studio/electron';
 import { APP_ORIGIN, APP_SCHEME, IPC, LOCAL_AGENTS_PROTOCOL, LOGIN_CALLBACK_HOST } from './constants';
 import { getLaunchUrl, setupDeepLinks } from './deep-link';
-import { isLocalAgentsEnabled } from './local-agents/flag';
-import { createLocalAgentHandler, matchLocalAgentPath, withLocalAgentRoutes } from './local-agents/routes';
+import { LOCAL_AGENTS } from './local-agents/catalog.ts';
+import { defaultDetectDeps } from './local-agents/detect.ts';
+import { isLocalAgentsEnabled } from './local-agents/flag.ts';
+import { createLocalAgentHandler, matchLocalAgentPath, withLocalAgentRoutes } from './local-agents/routes.ts';
+import { createLocalAgentService } from './local-agents/service.ts';
+import { createLocalAgentSettingsStore } from './local-agents/settings.ts';
 import { clearLoginState, expectedLoginState, prepareExternalUrl } from './login-state';
 import { buildApplicationMenu } from './menu';
 import { setupPermissions } from './permissions';
@@ -36,7 +40,35 @@ const handleBff = createFlexkitElectronHandler({ sessionStore });
 // Unreleased: without `FLEXKIT_LOCAL_AGENTS=1` the BFF is the whole API, as before.
 const localAgents = isLocalAgentsEnabled();
 const handleApi = localAgents
-  ? withLocalAgentRoutes(handleBff, createLocalAgentHandler({ protocol: LOCAL_AGENTS_PROTOCOL }))
+  ? withLocalAgentRoutes(
+      handleBff,
+      createLocalAgentHandler({
+        protocol: LOCAL_AGENTS_PROTOCOL,
+        agents: createLocalAgentService({
+          definitions: LOCAL_AGENTS,
+          settings: createLocalAgentSettingsStore(
+            join(app.getPath('userData'), 'local-agents.json'),
+            LOCAL_AGENTS.map((agent) => agent.id)
+          ),
+          deps: defaultDetectDeps(),
+          // The program to run is picked in the system's own dialog, never named by the page.
+          pickFile: async (agent) => {
+            const window = getWindow();
+            const options = {
+              title: `Choose the ${agent.name} program`,
+              message: `Choose the "${agent.command}" program`,
+              buttonLabel: 'Choose',
+              properties: ['openFile' as const, 'showHiddenFiles' as const],
+            };
+            const { canceled, filePaths } = await (window
+              ? dialog.showOpenDialog(window, options)
+              : dialog.showOpenDialog(options));
+
+            return canceled ? null : (filePaths[0] ?? null);
+          },
+        }),
+      })
+    )
   : handleBff;
 
 let mainWindow: BrowserWindow | null = null;

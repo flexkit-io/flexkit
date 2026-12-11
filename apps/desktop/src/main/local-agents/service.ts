@@ -1,0 +1,161 @@
+import { detectAgent, readShellPath, searchDirs } from './detect.ts';
+import type { DetectDeps, LocalAgentDetection } from './detect.ts';
+import type { LocalAgentDefinition } from './catalog.ts';
+import type { LocalAgentSettingsStore } from './settings.ts';
+
+/** How long a detection is reused: the settings page refetches often, and each detection starts two programs per agent. */
+const DETECTION_TTL_MS = 5_000;
+
+/** One agent as the Studio shows it. Mirrored in the Studio's `apps/ai/local-agents/api.ts`. */
+export interface LocalAgentStatus {
+  id: string;
+  name: string;
+  /** The person turned it on in settings. Only then is it offered in chats. */
+  enabled: boolean;
+  installed: boolean;
+  version: string | null;
+  signedIn: boolean;
+  /** Where the program is; null when it was not found. */
+  path: string | null;
+  /** The location was picked by the person, not found by the lookup. */
+  customPath: boolean;
+  signInCommand: string;
+  installUrl: string;
+}
+
+/** A request the app understood and will not carry out; the message is shown to the person. */
+export class LocalAgentRefusal extends Error {}
+
+export interface LocalAgentService {
+  /** Every agent the app knows, with its state on this computer. `fresh` skips the short cache. */
+  list: (options?: { fresh?: boolean }) => Promise<LocalAgentStatus[]>;
+  /** Null for an agent the app does not know. */
+  setEnabled: (id: string, enabled: boolean) => Promise<LocalAgentStatus | null>;
+  /** Lets the person pick the program in a system dialog. Their choice never comes from the page. */
+  choosePath: (id: string) => Promise<LocalAgentStatus | null>;
+  resetPath: (id: string) => Promise<LocalAgentStatus | null>;
+}
+
+export function createLocalAgentService({
+  definitions,
+  settings,
+  deps,
+  pickFile,
+  now = Date.now,
+}: {
+  definitions: readonly LocalAgentDefinition[];
+  settings: LocalAgentSettingsStore;
+  deps: DetectDeps;
+  /** Opens the system's file dialog; null when the person cancels. */
+  pickFile: (definition: LocalAgentDefinition) => Promise<string | null>;
+  now?: () => number;
+}): LocalAgentService {
+  const detections = new Map<string, { at: number; path: string | undefined; detection: LocalAgentDetection }>();
+  let dirs: Promise<string[]> | null = null;
+
+  /** The shell's PATH is read once per run of the app: starting a login shell is slow. */
+  function getDirs(): Promise<string[]> {
+    dirs ??= readShellPath(deps).then((shellPath) => searchDirs(shellPath, deps.home));
+
+    return dirs;
+  }
+
+  async function detect(definition: LocalAgentDefinition, customPath: string | undefined, fresh: boolean): Promise<LocalAgentDetection> {
+    const cached = detections.get(definition.id);
+
+    if (!fresh && cached && cached.path === customPath && now() - cached.at < DETECTION_TTL_MS) {
+      return cached.detection;
+    }
+
+    const detection = await detectAgent(definition, { customPath, dirs: await getDirs(), deps });
+
+    detections.set(definition.id, { at: now(), path: customPath, detection });
+
+    return detection;
+  }
+
+  async function status(definition: LocalAgentDefinition, fresh: boolean): Promise<LocalAgentStatus> {
+    const setting = (await settings.read()).agents[definition.id];
+    const detection = await detect(definition, setting?.path, fresh);
+
+    return {
+      id: definition.id,
+      name: definition.name,
+      enabled: setting?.enabled === true,
+      installed: detection.installed,
+      version: detection.version,
+      signedIn: detection.signedIn,
+      path: detection.path,
+      customPath: setting?.path !== undefined,
+      signInCommand: definition.signInCommand,
+      installUrl: definition.installUrl,
+    };
+  }
+
+  function find(id: string): LocalAgentDefinition | undefined {
+    return definitions.find((definition) => definition.id === id);
+  }
+
+  return {
+    list: ({ fresh = false } = {}) => Promise.all(definitions.map((definition) => status(definition, fresh))),
+    setEnabled: async (id, enabled) => {
+      const definition = find(id);
+
+      if (!definition) {
+        return null;
+      }
+
+      // Turning an agent on is the person saying "use this program": there has to be one.
+      if (enabled && !(await status(definition, true)).installed) {
+        throw new LocalAgentRefusal(`${definition.name} was not found on this computer.`);
+      }
+
+      await settings.update(id, { enabled });
+
+      return status(definition, false);
+    },
+    choosePath: async (id) => {
+      const definition = find(id);
+
+      if (!definition) {
+        return null;
+      }
+
+      const path = await pickFile(definition);
+
+      if (path === null) {
+        return status(definition, false);
+      }
+
+      const detection = await detectAgent(definition, { customPath: path, dirs: await getDirs(), deps });
+
+      if (!detection.installed) {
+        throw new LocalAgentRefusal(`That file did not answer as ${definition.name}. Choose the "${definition.command}" program.`);
+      }
+
+      await settings.update(id, { path });
+
+      return status(definition, true);
+    },
+    resetPath: async (id) => {
+      const definition = find(id);
+
+      if (!definition) {
+        return null;
+      }
+
+      await settings.update(id, { path: null });
+
+      const next = await status(definition, true);
+
+      // The picked location was the only one: without it the agent cannot stay on.
+      if (next.enabled && !next.installed) {
+        await settings.update(id, { enabled: false });
+
+        return status(definition, false);
+      }
+
+      return next;
+    },
+  };
+}

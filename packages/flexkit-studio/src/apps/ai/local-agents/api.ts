@@ -1,0 +1,70 @@
+import { getDesktop } from '../../../core/desktop';
+import { getResponseErrorMessage } from '../response-error';
+
+/**
+ * A coding agent on this computer, as the desktop app reports it (its
+ * `LocalAgentStatus`). The app only runs programs the person installed and
+ * signed in to themselves.
+ */
+export interface LocalAgent {
+  id: string;
+  name: string;
+  /** Turned on in settings; only then is it offered in chats. */
+  enabled: boolean;
+  installed: boolean;
+  version: string | null;
+  signedIn: boolean;
+  path: string | null;
+  /** The person picked the program's location themselves. */
+  customPath: boolean;
+  signInCommand: string;
+  installUrl: string;
+}
+
+export interface LocalAgentsResponse {
+  agents: LocalAgent[];
+}
+
+/** Local agents exist only in a desktop app that serves their routes; everywhere else this is false. */
+export function hasLocalAgents(): boolean {
+  return getDesktop()?.localAgents !== undefined;
+}
+
+export function localAgentPaths(projectId: string): {
+  agent: (_id: string) => string;
+  agentPath: (_id: string) => string;
+  agents: (_fresh?: boolean) => string;
+} {
+  const base = `/api/flexkit/${projectId}/local-agent`;
+
+  return {
+    agent: (id) => `${base}/agents/${encodeURIComponent(id)}`,
+    agentPath: (id) => `${base}/agents/${encodeURIComponent(id)}/path`,
+    agents: (fresh = false) => `${base}/agents${fresh ? '?fresh=1' : ''}`,
+  };
+}
+
+async function change(url: string, method: 'POST' | 'PUT', body: unknown): Promise<LocalAgent> {
+  const response = await fetch(url, {
+    body: JSON.stringify(body),
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    method,
+  });
+  const data: unknown = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    throw new Error(getResponseErrorMessage(data, 'The desktop app could not make that change.'));
+  }
+
+  return (data as { agent: LocalAgent }).agent;
+}
+
+export function setLocalAgentEnabled(projectId: string, id: string, enabled: boolean): Promise<LocalAgent> {
+  return change(localAgentPaths(projectId).agent(id), 'PUT', { enabled });
+}
+
+/** `choose` opens the system's file dialog in the desktop app; `reset` goes back to finding the program. */
+export function changeLocalAgentPath(projectId: string, id: string, action: 'choose' | 'reset'): Promise<LocalAgent> {
+  return change(localAgentPaths(projectId).agentPath(id), 'POST', { action });
+}
