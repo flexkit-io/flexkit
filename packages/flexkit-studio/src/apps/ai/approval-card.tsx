@@ -1249,6 +1249,7 @@ function ApprovalCardBody({
         {approval.kind === 'skill' ? (
           <Badge variant="outline">{preview?.skill?.before ? 'Skill change' : 'New skill'}</Badge>
         ) : null}
+        {approval.kind === 'sync' ? <Badge variant="outline">Sync</Badge> : null}
         <span className="fk:text-sm fk:font-medium">
           {chat ? getChatActionTitle(approval) : approval.operationsSummary}
         </span>

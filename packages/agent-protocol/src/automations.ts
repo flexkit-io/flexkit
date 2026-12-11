@@ -2,7 +2,16 @@
 export type AutomationRunStatus = 'running' | 'awaiting_approval' | 'success' | 'skipped' | 'failed' | 'cancelled';
 export type AutomationTriggerType = 'entity' | 'job' | 'manual' | 'poll' | 'schedule' | 'webhook';
 export type AutomationApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'cancelled';
-export type AutomationApprovalKind = 'graphql' | 'bulk' | 'plugin' | 'exec' | 'schema' | 'automation' | 'skill';
+/** `sync`: a change to a two-way sync connection (saving its mapping, pausing or resuming it), described in its operation's text. */
+export type AutomationApprovalKind =
+  | 'graphql'
+  | 'bulk'
+  | 'plugin'
+  | 'exec'
+  | 'schema'
+  | 'automation'
+  | 'skill'
+  | 'sync';
 export type AutomationApprovalPreviewKind = 'create' | 'update' | 'delete' | 'unknown';
 export type AutomationMutationPolicy = 'require_approval' | 'auto_approve';
 /**
