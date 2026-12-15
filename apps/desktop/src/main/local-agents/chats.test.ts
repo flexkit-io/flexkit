@@ -347,6 +347,8 @@ test('Codex messages and reasoning become chat chunks, and it reports its own se
     { type: 'reasoning-start', id: 'reasoning-1' },
     { type: 'reasoning-delta', id: 'reasoning-1', delta: 'hm' },
     { type: 'reasoning-end', id: 'reasoning-1' },
+    { type: 'activity', id: 'item_1', label: 'Running ls' },
+    { type: 'tool-result', id: 'item_1', error: null },
     { type: 'text-start', id: 'text-2' },
     { type: 'text-delta', id: 'text-2', delta: 'Hello' },
     { type: 'text-end', id: 'text-2' },

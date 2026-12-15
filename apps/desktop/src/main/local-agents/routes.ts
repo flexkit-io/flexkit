@@ -9,6 +9,7 @@
  */
 
 import type { LocalAgentChats } from './chats.ts';
+import type { LocalAgentFolders } from './folders.ts';
 import { LocalAgentRefusal } from './service.ts';
 import type { LocalAgentService, LocalAgentStatus } from './service.ts';
 
@@ -215,6 +216,9 @@ async function handleChats(
  * - `GET /agents`: every agent the app knows and its state on this computer (`?fresh=1` skips the cache).
  * - `PUT /agents/<id>` with `{ enabled }`: the person turns an agent on or off.
  * - `POST /agents/<id>/path` with `{ action: 'choose' | 'reset' }`: pick the program in a system dialog, or go back to the lookup.
+ * - `GET /folders`: the folders on this computer agents may read in this project.
+ * - `POST /folders` with `{ action: 'add' }`: pick one more in a system dialog. With
+ *   `{ action: 'remove', folder }`: stop sharing one. A folder is never added by a path from the page.
  * - `/chats…`: chats with an agent, see `handleChats`.
  *
  * The routes sit under a project like the rest of the API, but agents and
@@ -224,16 +228,48 @@ export function createLocalAgentHandler({
   protocol,
   agents,
   chats,
+  folders,
 }: {
   protocol: number;
   agents: LocalAgentService;
   chats: LocalAgentChats;
+  folders: LocalAgentFolders;
 }): LocalAgentHandler {
   return async (request, route) => {
     const [, section, id, action, ...rest] = route.path.split('/');
 
     if (route.path === '/status') {
       return request.method === 'GET' ? json({ protocol }) : methodNotAllowed('GET');
+    }
+
+    if (route.path === '/folders') {
+      if (request.method === 'GET') {
+        return json({ folders: await folders.list(route.projectId) });
+      }
+
+      if (request.method !== 'POST') {
+        return methodNotAllowed('GET, POST');
+      }
+
+      const body = await readBody(request);
+
+      if (body?.action === 'add') {
+        return answer(
+          () => folders.add(route.projectId),
+          (list) => ({ folders: list })
+        );
+      }
+
+      if (body?.action === 'remove' && typeof body.folder === 'string') {
+        const { folder } = body;
+
+        return answer(
+          () => folders.remove(route.projectId, folder),
+          (list) => ({ folders: list })
+        );
+      }
+
+      return json({ error: 'Expected { "action": "add" } or { "action": "remove", "folder": "<path>" }' }, 400);
     }
 
     if (section === 'chats') {

@@ -8,7 +8,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { MCP_SERVER_NAME, RELAY_KEY_ENV, runTurnProcess } from './driver.ts';
+import { foldersNote, MCP_SERVER_NAME, RELAY_KEY_ENV, runTurnProcess, shownPath } from './driver.ts';
 import type { AgentDriver, ChatChunk, McpAccess, TurnTranslator } from './driver.ts';
 
 /**
@@ -18,6 +18,12 @@ import type { AgentDriver, ChatChunk, McpAccess, TurnTranslator } from './driver
  * of it: no CLAUDE.md, skills, plugins, hooks or settings files (checked on
  * 2.1.345: either one alone still loads some of them). `--strict-mcp-config`
  * with no config means no MCP servers, and `--tools ""` no built-in tools.
+ *
+ * With folders to read, the turn gets Claude Code's three reading tools and
+ * nothing that writes or runs. `--restricted` keeps them inside the folder
+ * the turn runs in and the picked one (checked on 2.1.345: a path outside,
+ * through `..` or through a link is refused), and a CLAUDE.md in the picked
+ * folder is not loaded.
  * `--bare` is deliberately not used: it ignores the person's subscription
  * sign-in.
  */
@@ -25,10 +31,12 @@ export function claudeCodeArgs({
   sessionId,
   resume,
   mcp = null,
+  folders = [],
 }: {
   sessionId: string;
   resume: boolean;
   mcp?: McpAccess | null;
+  folders?: string[];
 }): string[] {
   return [
     '-p',
@@ -60,9 +68,45 @@ export function claudeCodeArgs({
           `mcp__${MCP_SERVER_NAME}`,
         ]),
     '--tools',
-    '',
+    ...(folders.length === 0
+      ? ['']
+      : [
+          READING_TOOLS.join(','),
+          '--add-dir',
+          ...folders,
+          // Nobody answers a prompt here: whatever would ask is refused.
+          '--permission-prompts',
+          'none',
+          '--append-system-prompt',
+          foldersNote(folders),
+        ]),
     ...(resume ? ['--resume', sessionId] : ['--session-id', sessionId]),
   ];
+}
+
+/** Claude Code's own tools that only read. */
+const READING_TOOLS = ['Read', 'Glob', 'Grep'];
+
+/** What one of Claude Code's own tools is doing, in words for the chat's status line. */
+function activityLabel(name: string, input: unknown, folders: string[]): string {
+  const args = isRecord(input) ? input : {};
+  const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
+  const path = text(args.file_path);
+  const pattern = text(args.pattern);
+
+  if (name === 'Read' && path) {
+    return `Reading ${shownPath(folders, path)}`;
+  }
+
+  if (name === 'Glob' && pattern) {
+    return `Looking for files named ${pattern}`;
+  }
+
+  if (name === 'Grep' && pattern) {
+    return `Searching files for "${pattern}"`;
+  }
+
+  return name === 'Read' ? 'Reading a file' : 'Looking through files';
 }
 
 const TOOL_PREFIX = `mcp__${MCP_SERVER_NAME}__`;
@@ -110,7 +154,7 @@ function resultError(event: { [key: string]: unknown }): string {
  * blocks become text and reasoning parts; everything else is skipped, and a
  * line that is not JSON is ignored rather than ending the turn.
  */
-export function createClaudeCodeTranslator(sessionId: string): TurnTranslator {
+export function createClaudeCodeTranslator(sessionId: string, folders: string[] = []): TurnTranslator {
   let message = 0;
   let sessionStarted = false;
   let result: { status: 'complete' | 'failed'; error: string | null } | null = null;
@@ -185,9 +229,10 @@ export function createClaudeCodeTranslator(sessionId: string): TurnTranslator {
           // The input is only shown, never run from here.
         }
 
-        const name = call.name.startsWith(TOOL_PREFIX) ? call.name.slice(TOOL_PREFIX.length) : call.name;
-
-        return [{ type: 'tool-call', id: call.id, name, input }];
+        // Anything that is not one of Flexkit's tools is Claude Code's own.
+        return call.name.startsWith(TOOL_PREFIX)
+          ? [{ type: 'tool-call', id: call.id, name: call.name.slice(TOOL_PREFIX.length), input }]
+          : [{ type: 'activity', id: call.id, label: activityLabel(call.name, input, folders) }];
       }
 
       return [];
@@ -283,8 +328,8 @@ export const claudeCodeDriver: AgentDriver = {
 
     return runTurnProcess({
       input,
-      args: claudeCodeArgs({ sessionId, resume: input.sessionId !== null, mcp: input.mcp }),
-      translator: createClaudeCodeTranslator(sessionId),
+      args: claudeCodeArgs({ sessionId, resume: input.sessionId !== null, mcp: input.mcp, folders: input.folders }),
+      translator: createClaudeCodeTranslator(sessionId, input.folders),
       name: 'Claude Code',
     });
   },

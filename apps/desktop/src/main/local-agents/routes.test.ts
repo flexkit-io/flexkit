@@ -3,10 +3,16 @@ import { test } from 'node:test';
 import { isLocalAgentsEnabled } from './flag.ts';
 import { createLocalAgentHandler, matchLocalAgentPath, withLocalAgentRoutes } from './routes.ts';
 import type { LocalAgentChats } from './chats.ts';
+import type { LocalAgentFolders } from './folders.ts';
 import { LocalAgentRefusal } from './service.ts';
 import type { LocalAgentService, LocalAgentStatus } from './service.ts';
 
 const ORIGIN = 'flexkit://app';
+const NO_FOLDERS: LocalAgentFolders = {
+  list: () => Promise.resolve([]),
+  add: () => Promise.resolve([]),
+  remove: () => Promise.resolve([]),
+};
 const BASE = `${ORIGIN}/api/flexkit/abcdefghij/local-agent`;
 
 const CLAUDE: LocalAgentStatus = {
@@ -160,7 +166,7 @@ test('local routes are answered locally and the rest reaches the BFF untouched',
 
       return Promise.resolve(new Response('bff'));
     },
-    createLocalAgentHandler({ protocol: 1, agents: fakeAgents(), chats: fakeChats() })
+    createLocalAgentHandler({ protocol: 1, agents: fakeAgents(), chats: fakeChats(), folders: NO_FOLDERS })
   );
 
   const status = await handleApi(new Request(`${ORIGIN}/api/flexkit/abcdefghij/local-agent/status`));
@@ -178,7 +184,7 @@ test('local routes are answered locally and the rest reaches the BFF untouched',
 test('unknown local routes and wrong methods are refused without reaching the BFF', async () => {
   const handleApi = withLocalAgentRoutes(
     () => Promise.reject(new Error('the BFF must not be called')),
-    createLocalAgentHandler({ protocol: 1, agents: fakeAgents(), chats: fakeChats() })
+    createLocalAgentHandler({ protocol: 1, agents: fakeAgents(), chats: fakeChats(), folders: NO_FOLDERS })
   );
 
   const unknown = await handleApi(new Request(`${ORIGIN}/api/flexkit/abcdefghij/local-agent/nope`));
@@ -195,7 +201,7 @@ test('agents are listed, fresh on request', async () => {
   const calls: string[] = [];
   const handle = withLocalAgentRoutes(
     () => Promise.reject(new Error('the BFF must not be called')),
-    createLocalAgentHandler({ protocol: 1, agents: fakeAgents(calls), chats: fakeChats() })
+    createLocalAgentHandler({ protocol: 1, agents: fakeAgents(calls), chats: fakeChats(), folders: NO_FOLDERS })
   );
 
   const listed = await send(handle, '/agents');
@@ -211,7 +217,7 @@ test('an agent is turned on and off only with a boolean', async () => {
   const calls: string[] = [];
   const handle = withLocalAgentRoutes(
     () => Promise.reject(new Error('the BFF must not be called')),
-    createLocalAgentHandler({ protocol: 1, agents: fakeAgents(calls), chats: fakeChats() })
+    createLocalAgentHandler({ protocol: 1, agents: fakeAgents(calls), chats: fakeChats(), folders: NO_FOLDERS })
   );
 
   const on = await send(handle, '/agents/claude-code', 'PUT', { enabled: true });
@@ -230,7 +236,7 @@ test('the program location is chosen or reset by action, never by a path from th
   const calls: string[] = [];
   const handle = withLocalAgentRoutes(
     () => Promise.reject(new Error('the BFF must not be called')),
-    createLocalAgentHandler({ protocol: 1, agents: fakeAgents(calls), chats: fakeChats() })
+    createLocalAgentHandler({ protocol: 1, agents: fakeAgents(calls), chats: fakeChats(), folders: NO_FOLDERS })
   );
 
   const refused = await send(handle, '/agents/claude-code/path', 'POST', { action: 'choose', path: '/bin/sh' });
@@ -250,7 +256,7 @@ test('chat routes mirror the cloud chat API', async () => {
   const calls: string[] = [];
   const handle = withLocalAgentRoutes(
     () => Promise.reject(new Error('the BFF must not be called')),
-    createLocalAgentHandler({ protocol: 1, agents: fakeAgents(), chats: fakeChats(calls) })
+    createLocalAgentHandler({ protocol: 1, agents: fakeAgents(), chats: fakeChats(calls), folders: NO_FOLDERS })
   );
 
   const started = await send(handle, '/chats', 'POST', {

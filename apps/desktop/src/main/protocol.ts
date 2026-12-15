@@ -32,7 +32,14 @@ export function registerAppScheme(): void {
   protocol.registerSchemesAsPrivileged([
     {
       scheme: APP_SCHEME,
-      privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, codeCache: true },
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: true,
+        corsEnabled: true,
+        stream: true,
+        codeCache: true,
+      },
     },
   ]);
 }
@@ -112,7 +119,12 @@ export function restrictApiToStudio(
 ): void {
   const apiPrefix = `${APP_ORIGIN}/api/`;
   // Every route that reads or writes the session (see the BFF core).
-  const sessionPaths = new Set(['/api/flexkit/get-token', '/api/flexkit/set-token', '/api/flexkit/logout', '/api/flexkit/-/auth/logout']);
+  const sessionPaths = new Set([
+    '/api/flexkit/get-token',
+    '/api/flexkit/set-token',
+    '/api/flexkit/logout',
+    '/api/flexkit/-/auth/logout',
+  ]);
 
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
     if (!details.url.startsWith(apiPrefix)) {

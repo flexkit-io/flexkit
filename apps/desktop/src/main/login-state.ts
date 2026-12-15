@@ -21,7 +21,9 @@ function readPending(): PendingLogin | null {
   try {
     const parsed = JSON.parse(readFileSync(pendingFile(), 'utf8')) as Partial<PendingLogin>;
 
-    return typeof parsed.state === 'string' && typeof parsed.expires === 'number' ? { state: parsed.state, expires: parsed.expires } : null;
+    return typeof parsed.state === 'string' && typeof parsed.expires === 'number'
+      ? { state: parsed.state, expires: parsed.expires }
+      : null;
   } catch {
     return null;
   }

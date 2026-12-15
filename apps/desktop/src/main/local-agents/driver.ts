@@ -20,6 +20,8 @@ export type ChatChunk =
   | { type: 'text-delta' | 'reasoning-delta'; id: string; delta: string }
   /** The agent called one of Flexkit's tools. `name` is the tool's own name, without the agent's prefix. */
   | { type: 'tool-call'; id: string; name: string; input: unknown }
+  /** The agent did something on this computer itself, such as reading a file. It ends with a `tool-result`. */
+  | { type: 'activity'; id: string; label: string }
   | { type: 'tool-result'; id: string; error: string | null };
 
 /** The name the Flexkit MCP server has in an agent's configuration. */
@@ -46,6 +48,35 @@ export interface McpAccess {
 /** How long an agent is told to wait for a tool: the server keeps a change open for approval for ten minutes. */
 export const APPROVAL_WAIT_SECONDS = 11 * 60;
 
+/**
+ * A path as it is shown to the person: from the picked folder it is in. With
+ * several folders, the folder's own name comes first.
+ */
+export function shownPath(folders: readonly string[], path: string): string {
+  for (const folder of folders) {
+    const base = folder.replace(/\/+$/, '');
+
+    if (path.startsWith(`${base}/`)) {
+      const inside = path.slice(base.length + 1);
+
+      return folders.length > 1 ? `${base.split('/').pop() ?? ''}/${inside}` : inside;
+    }
+  }
+
+  return path;
+}
+
+/** What an agent is told about the folders it may read. */
+export function foldersNote(folders: readonly string[]): string {
+  return [
+    folders.length === 1
+      ? 'The person lets you read the files in this folder on their computer:'
+      : 'The person lets you read the files in these folders on their computer:',
+    ...folders,
+    'You can list, search and read them. You cannot change files, and nothing else on the computer is yours to read.',
+  ].join('\n');
+}
+
 /** The environment variable that holds the relay key for the agent. */
 export const RELAY_KEY_ENV = 'FLEXKIT_RELAY_KEY';
 
@@ -58,6 +89,8 @@ export interface TurnInput {
   /** The session to continue; null for the conversation's first turn. */
   sessionId: string | null;
   prompt: string;
+  /** The folders the person lets the agent read; empty for none. The agent cannot change them. */
+  folders: string[];
   /** The relay through which the agent reaches Flexkit's tools; null to run without them. */
   mcp: McpAccess | null;
   onChunk: (chunk: ChatChunk) => void;

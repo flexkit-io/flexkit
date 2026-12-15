@@ -21,11 +21,13 @@ import {
 } from '../../../ui';
 import { fetcher } from '../api';
 import {
+  changeLocalAgentFolders,
   changeLocalAgentPath,
   hasLocalAgents,
   localAgentPaths,
   setLocalAgentEnabled,
   type LocalAgent,
+  type LocalAgentFoldersResponse,
   type LocalAgentsResponse,
 } from './api';
 
@@ -176,6 +178,75 @@ function AgentGroup({
   );
 }
 
+/** The folders on this computer that agents may read during chats in this project. */
+function FolderSection({ projectId }: { projectId: string }): JSX.Element {
+  const { data, mutate } = useSWR<LocalAgentFoldersResponse>(localAgentPaths(projectId).folders(), fetcher);
+  const [busy, setBusy] = useState(false);
+  const folders = data?.folders ?? [];
+
+  function handleChange(change: Parameters<typeof changeLocalAgentFolders>[1]): void {
+    setBusy(true);
+
+    void changeLocalAgentFolders(projectId, change)
+      .then((next) => mutate({ folders: next }, { revalidate: false }))
+      .catch((changeError: unknown) => {
+        toast.error(getErrorMessage(changeError));
+      })
+      .finally(() => {
+        setBusy(false);
+      });
+  }
+
+  return (
+    <section className="fk:space-y-2">
+      <div className="fk:flex fk:items-center fk:gap-2">
+        <h2 className="fk:text-sm fk:font-semibold">Folders agents can read</h2>
+        <Button
+          className="fk:ml-auto"
+          disabled={busy}
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            handleChange({ action: 'add' });
+          }}
+        >
+          Add folder…
+        </Button>
+      </div>
+      {folders.length > 0 ? (
+        <ul className="fk:divide-y fk:rounded-md fk:border fk:px-4 fk:corner-squircle">
+          {folders.map((folder) => (
+            <li className="fk:flex fk:items-center fk:gap-3 fk:py-2" key={folder}>
+              <p className="fk:min-w-0 fk:flex-1 fk:truncate fk:font-mono fk:text-xs" title={folder}>
+                {folder}
+              </p>
+              <Button
+                aria-label={`Stop sharing ${folder}`}
+                disabled={busy}
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  handleChange({ action: 'remove', folder });
+                }}
+              >
+                Remove
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="fk:rounded-md fk:border fk:px-4 fk:py-3 fk:text-sm fk:text-muted-foreground fk:corner-squircle">
+          None. Agents cannot read files on this computer.
+        </p>
+      )}
+      <p className="fk:text-xs fk:text-muted-foreground">
+        In chats in this project, an agent can read the files in these folders and cannot change them. What it reads is
+        sent to the agent&apos;s provider. Codex can also read system and temporary files outside them.
+      </p>
+    </section>
+  );
+}
+
 /**
  * Settings for local agents: the coding agents on this computer that the
  * desktop app can run for the person, on their own account. Nothing is used
@@ -264,6 +335,7 @@ export function LocalAgentsPage(): JSX.Element {
           title="Available to install"
           onChange={handleChange}
         />
+        {currentProjectId ? <FolderSection projectId={currentProjectId} /> : null}
       </>
     );
   }

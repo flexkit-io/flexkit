@@ -10,7 +10,7 @@
  * arrives in pieces the size of a message rather than word by word.
  */
 
-import { APPROVAL_WAIT_SECONDS, MCP_SERVER_NAME, RELAY_KEY_ENV, runTurnProcess } from './driver.ts';
+import { APPROVAL_WAIT_SECONDS, foldersNote, MCP_SERVER_NAME, RELAY_KEY_ENV, runTurnProcess } from './driver.ts';
 import type { AgentDriver, ChatChunk, McpAccess, TurnTranslator } from './driver.ts';
 
 /**
@@ -19,12 +19,14 @@ import type { AgentDriver, ChatChunk, McpAccess, TurnTranslator } from './driver
  * on 0.163.0, where `--ignore-user-config` alone still connected the MCP
  * servers of the person's apps).
  */
+const SHELL_FEATURE = 'shell_tool';
+
 const DISABLED_FEATURES = [
   'apps',
   'plugins',
   'remote_plugin',
   'hooks',
-  'shell_tool',
+  SHELL_FEATURE,
   'unified_exec',
   'browser_use',
   'browser_use_external',
@@ -44,8 +46,27 @@ const DISABLED_FEATURES = [
  * `--ignore-user-config` and `--ignore-rules` leave the person's config and
  * rules out; sign-in still comes from their own Codex home. The sandbox is
  * read-only as a second guard behind the tools being off.
+ *
+ * With folders to read, Codex gets its shell, which is how it reads files,
+ * under a permission profile instead of the read-only sandbox: that sandbox
+ * blocks writing but lets commands read the whole disk. The profile lets
+ * commands read the picked folders, the empty folder the turn runs in, and
+ * what a command needs of the system. Checked on 0.163.0: the home folder
+ * and a link out of a picked folder are refused, writing and the network
+ * stay blocked, and system and temporary files stay readable.
+ * `project_doc_max_bytes=0` keeps an AGENTS.md from being taken as
+ * instructions, and Codex is told about the folders in its developer
+ * instructions.
  */
-export function codexArgs({ sessionId, mcp = null }: { sessionId: string | null; mcp?: McpAccess | null }): string[] {
+export function codexArgs({
+  sessionId,
+  mcp = null,
+  folders = [],
+}: {
+  sessionId: string | null;
+  mcp?: McpAccess | null;
+  folders?: string[];
+}): string[] {
   return [
     'exec',
     ...(sessionId === null ? [] : ['resume']),
@@ -53,8 +74,21 @@ export function codexArgs({ sessionId, mcp = null }: { sessionId: string | null;
     '--ignore-user-config',
     '--ignore-rules',
     '--skip-git-repo-check',
-    '-c',
-    'sandbox_mode="read-only"',
+    ...(folders.length === 0
+      ? ['-c', 'sandbox_mode="read-only"']
+      : [
+          '-c',
+          `default_permissions="${READ_PROFILE}"`,
+          '-c',
+          // The values are TOML, and a JSON string is a TOML string, so any folder name is safe here.
+          `permissions.${READ_PROFILE}.filesystem={":root"="deny",":minimal"="read",":workspace_roots"={"."="read"},${folders
+            .map((folder) => `${JSON.stringify(folder)}="read"`)
+            .join(',')}}`,
+          '-c',
+          'project_doc_max_bytes=0',
+          '-c',
+          `developer_instructions=${JSON.stringify(foldersNote(folders))}`,
+        ]),
     // The value is TOML: a JSON string is one.
     ...(mcp === null
       ? []
@@ -75,10 +109,23 @@ export function codexArgs({ sessionId, mcp = null }: { sessionId: string | null;
               ]
             : []),
         ]),
-    ...DISABLED_FEATURES.flatMap((feature) => ['--disable', feature]),
+    ...DISABLED_FEATURES.filter((feature) => folders.length === 0 || feature !== SHELL_FEATURE).flatMap((feature) => [
+      '--disable',
+      feature,
+    ]),
     ...(sessionId === null ? [] : [sessionId]),
     '-',
   ];
+}
+
+/** The name of the permission profile a turn with folders runs under. */
+const READ_PROFILE = 'flexkit_read';
+
+/** A command as the person would type it: Codex wraps each one in a shell. */
+function shownCommand(command: string): string {
+  const match = /^\S+ -l?c (?:(['"])([\s\S]*)\1|(\S+))$/.exec(command);
+
+  return match?.[2] ?? match?.[3] ?? command;
 }
 
 function isRecord(value: unknown): value is { [key: string]: unknown } {
@@ -132,6 +179,27 @@ export function createCodexTranslator(): TurnTranslator {
     return chunks;
   }
 
+  /** A command Codex ran itself, when it starts and when it ends. */
+  function command(item: { [key: string]: unknown }, finished: boolean): ChatChunk[] {
+    if (typeof item.id !== 'string' || typeof item.command !== 'string') {
+      return [];
+    }
+
+    const chunks: ChatChunk[] = [];
+
+    if (!calls.has(item.id)) {
+      calls.add(item.id);
+      chunks.push({ type: 'activity', id: item.id, label: `Running ${shownCommand(item.command)}` });
+    }
+
+    if (finished) {
+      // How a command ended is for Codex to read, not a failure of the turn.
+      chunks.push({ type: 'tool-result', id: item.id, error: null });
+    }
+
+    return chunks;
+  }
+
   return {
     push: (line) => {
       let event: unknown;
@@ -161,6 +229,12 @@ export function createCodexTranslator(): TurnTranslator {
         event.item.type === 'mcp_tool_call'
       ) {
         return toolCall(event.item, event.type === 'item.completed');
+      } else if (
+        (event.type === 'item.started' || event.type === 'item.completed') &&
+        isRecord(event.item) &&
+        event.item.type === 'command_execution'
+      ) {
+        return command(event.item, event.type === 'item.completed');
       } else if (event.type === 'item.completed' && isRecord(event.item) && typeof event.item.text === 'string') {
         const kind =
           event.item.type === 'agent_message' ? 'text' : event.item.type === 'reasoning' ? 'reasoning' : null;
@@ -189,5 +263,10 @@ export function createCodexTranslator(): TurnTranslator {
 
 export const codexDriver: AgentDriver = {
   start: (input) =>
-    runTurnProcess({ input, args: codexArgs(input), translator: createCodexTranslator(), name: 'Codex' }),
+    runTurnProcess({
+      input,
+      args: codexArgs(input),
+      translator: createCodexTranslator(),
+      name: 'Codex',
+    }),
 };

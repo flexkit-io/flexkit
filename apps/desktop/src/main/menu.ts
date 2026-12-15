@@ -43,7 +43,9 @@ export function buildApplicationMenu({ getWindow, checkForUpdates }: MenuOptions
           },
         },
         { type: 'separator' },
-        ...(isMac ? [{ role: 'close' as const }] : [{ label: 'Check for Updates…', click: checkForUpdates }, { role: 'quit' as const }]),
+        ...(isMac
+          ? [{ role: 'close' as const }]
+          : [{ label: 'Check for Updates…', click: checkForUpdates }, { role: 'quit' as const }]),
       ],
     },
     {

@@ -30,6 +30,9 @@ const APPROVAL_TTL_MS = 10 * 60 * 1000;
 /** The part that asks the person to approve a change a local agent wants to make. */
 const APPROVAL_PART_TYPE = 'data-local-approval';
 
+/** The part that says what the agent is doing on this computer itself, such as reading a file. */
+const ACTIVITY_PART_TYPE = 'data-local-activity';
+
 /** A stored part of a reply: text, reasoning, one tool call as the chat shows it, or a piece of a chart or table (both `data-*` parts). */
 export type ChatPart = { type: 'text' | 'reasoning'; text: string } | ToolPart | SpecPart;
 
@@ -42,7 +45,7 @@ interface ToolPart {
 
 /** A chunk of the stream as the Studio reads it. */
 type StreamChunk =
-  | Exclude<ChatChunk, { type: 'tool-call' | 'tool-result' }>
+  | Exclude<ChatChunk, { type: 'tool-call' | 'tool-result' | 'activity' }>
   | ToolPart
   | { type: 'finish'; messageMetadata: { flexkitTerminal: true } };
 
@@ -193,7 +196,7 @@ type TextPart = Extract<ChatPart, { text: string }>;
 function applyChunk(
   parts: ChatPart[],
   open: Map<string, TextPart>,
-  chunk: Exclude<ChatChunk, { type: 'tool-call' | 'tool-result' }>
+  chunk: Exclude<ChatChunk, { type: 'tool-call' | 'tool-result' | 'activity' }>
 ): void {
   if (chunk.type === 'text-start' || chunk.type === 'reasoning-start') {
     const part: TextPart = { type: chunk.type === 'text-start' ? 'text' : 'reasoning', text: '' };
@@ -230,6 +233,7 @@ export function createLocalAgentChats({
   launch,
   drivers,
   relay,
+  folders,
   env,
   now = () => new Date(),
 }: {
@@ -241,6 +245,8 @@ export function createLocalAgentChats({
   drivers: { [agentId: string]: AgentDriver | undefined };
   /** Gives the agent a way to Flexkit's tools for one turn. Without it, or when it fails, turns run without tools. */
   relay?: Pick<McpRelay, 'open'>;
+  /** The folders the person lets agents read in a project. */
+  folders?: (projectId: string) => Promise<string[]>;
   env: NodeJS.ProcessEnv;
   now?: () => Date;
 }): LocalAgentChats {
@@ -366,6 +372,7 @@ export function createLocalAgentChats({
     const tools = new Map<string, ToolPart>();
     // No way to Flexkit (signed out, or the platform has the feature off) is not a reason to refuse the turn.
     const mcp = (await relay?.open(projectId, { onApproval: askPerson }).catch(() => null)) ?? null;
+    const readable = (await folders?.(projectId).catch(() => [])) ?? [];
 
     /**
      * Shows a change the agent wants to make as a question in the chat and
@@ -435,9 +442,13 @@ export function createLocalAgentChats({
       sessionId: stored.sessionId,
       prompt: content,
       mcp: mcp ? { url: mcp.url, writes: true } : null,
+      folders: readable,
       onChunk: (chunk) => {
-        if (chunk.type === 'tool-call') {
-          const part = toolPart(chunk.id, chunk.name, chunk.input);
+        if (chunk.type === 'tool-call' || chunk.type === 'activity') {
+          const part: ToolPart | null =
+            chunk.type === 'activity'
+              ? { type: ACTIVITY_PART_TYPE, id: chunk.id, data: { label: chunk.label, status: 'loading' } }
+              : toolPart(chunk.id, chunk.name, chunk.input);
 
           if (part) {
             tools.set(chunk.id, part);

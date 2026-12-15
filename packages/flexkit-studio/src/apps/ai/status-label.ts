@@ -15,6 +15,7 @@ const ROLLING_STATUS_PART_TYPES = new Set<string>([
   'data-execute-graphql',
   'data-export-records',
   'data-load-skill',
+  'data-local-activity',
   'data-plan',
   'data-plugin-call',
   'data-read-chat',
@@ -150,6 +151,17 @@ export function getRollingStatusLabel(part: ReplayMessagePart): string | null {
     }
 
     return data.skillName ? truncateLabel(`Loading skill "${data.skillName}"`) : 'Loading skill';
+  }
+
+  // What a local agent is doing on the computer itself; the desktop app words it.
+  if (part.type === 'data-local-activity') {
+    const data = getPartData<{ label?: unknown; status: string }>(part);
+
+    if (data.status !== 'loading') {
+      return null;
+    }
+
+    return typeof data.label === 'string' && data.label.trim() ? truncateLabel(data.label) : 'Working on this computer';
   }
 
   if (part.type === 'data-search-schema') {
@@ -305,6 +317,7 @@ export function getRollingStatusLabel(part: ReplayMessagePart): string | null {
  */
 const AGENT_INTERNAL_ERROR_PART_TYPES = new Set<string>([
   'data-execute-graphql',
+  'data-local-activity',
   'data-read-chat',
   'data-read-run',
   'data-read-source',

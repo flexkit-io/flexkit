@@ -11,6 +11,7 @@ import { claudeCodeDriver } from './local-agents/claude-code.ts';
 import { codexDriver } from './local-agents/codex.ts';
 import { defaultDetectDeps } from './local-agents/detect.ts';
 import { isLocalAgentsEnabled } from './local-agents/flag.ts';
+import { createLocalAgentFolders } from './local-agents/folders.ts';
 import { callToolWithApproval } from './local-agents/mcp-call.ts';
 import { createGrantExchange, createMcpRelay } from './local-agents/relay.ts';
 import { createLocalAgentHandler, matchLocalAgentPath, withLocalAgentRoutes } from './local-agents/routes.ts';
@@ -80,17 +81,37 @@ function createLocalAgents(): { handle: LocalAgentHandler; shutdown: () => void 
     // A change an agent asks for is put to the person in the chat; see the relay.
     callTool: callToolWithApproval,
   });
+  const folders = createLocalAgentFolders({
+    file: join(app.getPath('userData'), 'local-agent-folders.json'),
+    home: app.getPath('home'),
+    // The folder is picked in the system's own dialog, never named by the page.
+    pickFolder: async () => {
+      const window = getWindow();
+      const options = {
+        title: 'Choose a folder agents can read',
+        message: 'Local agents will be able to read the files in this folder',
+        buttonLabel: 'Choose',
+        properties: ['openDirectory' as const],
+      };
+      const { canceled, filePaths } = await (window
+        ? dialog.showOpenDialog(window, options)
+        : dialog.showOpenDialog(options));
+
+      return canceled ? null : (filePaths[0] ?? null);
+    },
+  });
   const chats = createLocalAgentChats({
     dir: join(root, 'chats'),
     workspaceDir: (projectId) => join(root, 'workspaces', projectId),
     launch: agents.launch,
     drivers: { 'claude-code': claudeCodeDriver, codex: codexDriver },
     relay,
+    folders: folders.list,
     env: process.env,
   });
 
   return {
-    handle: createLocalAgentHandler({ protocol: LOCAL_AGENTS_PROTOCOL, agents, chats }),
+    handle: createLocalAgentHandler({ protocol: LOCAL_AGENTS_PROTOCOL, agents, chats, folders }),
     shutdown: () => {
       chats.shutdown();
       relay.shutdown();

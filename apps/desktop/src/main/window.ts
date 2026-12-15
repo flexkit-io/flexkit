@@ -70,7 +70,9 @@ export function createStudioWindow({
     show: false,
     title: 'Flexkit Studio',
     backgroundColor: nativeTheme.shouldUseDarkColors ? DARK_BACKGROUND : LIGHT_BACKGROUND,
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 22 } } : {}),
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 22 } }
+      : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       additionalArguments: [

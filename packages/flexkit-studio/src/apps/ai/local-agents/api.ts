@@ -68,10 +68,12 @@ export function localAgentPaths(projectId: string): {
   agent: (_id: string) => string;
   agentPath: (_id: string) => string;
   agents: (_fresh?: boolean) => string;
+  folders: () => string;
 } {
   const base = `/api/flexkit/${projectId}/local-agent`;
 
   return {
+    folders: () => `${base}/folders`,
     agent: (id) => `${base}/agents/${encodeURIComponent(id)}`,
     agentPath: (id) => `${base}/agents/${encodeURIComponent(id)}/path`,
     agents: (fresh = false) => `${base}/agents${fresh ? '?fresh=1' : ''}`,
@@ -138,4 +140,32 @@ export async function decideLocalApproval(
 /** `choose` opens the system's file dialog in the desktop app; `reset` goes back to finding the program. */
 export function changeLocalAgentPath(projectId: string, id: string, action: 'choose' | 'reset'): Promise<LocalAgent> {
   return change(localAgentPaths(projectId).agentPath(id), 'POST', { action });
+}
+
+/** The folders on this computer that local agents may read in a project. */
+export interface LocalAgentFoldersResponse {
+  folders: string[];
+}
+
+/**
+ * `add` opens the system's folder dialog in the desktop app; `remove` stops
+ * sharing one folder. Either way the answer is the project's folders afterwards.
+ */
+export async function changeLocalAgentFolders(
+  projectId: string,
+  change: { action: 'add' } | { action: 'remove'; folder: string }
+): Promise<string[]> {
+  const response = await fetch(localAgentPaths(projectId).folders(), {
+    body: JSON.stringify(change),
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    method: 'POST',
+  });
+  const data: unknown = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    throw new Error(getResponseErrorMessage(data, 'The desktop app could not make that change.'));
+  }
+
+  return (data as LocalAgentFoldersResponse).folders;
 }
