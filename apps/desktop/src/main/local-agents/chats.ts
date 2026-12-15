@@ -33,6 +33,15 @@ const APPROVAL_PART_TYPE = 'data-local-approval';
 /** The part that says what the agent is doing on this computer itself, such as reading a file. */
 const ACTIVITY_PART_TYPE = 'data-local-activity';
 
+/**
+ * The part that records what a reply sent to the web: its searches and the
+ * pages it opened, in order. There is one per reply and it stays in the chat.
+ */
+const WEB_PART_TYPE = 'data-local-web';
+/** How many searches and pages a reply's record holds. */
+const WEB_ITEM_LIMIT = 200;
+const WEB_TEXT_LIMIT = 2_000;
+
 /** A stored part of a reply: text, reasoning, one tool call as the chat shows it, or a piece of a chart or table (both `data-*` parts). */
 export type ChatPart = { type: 'text' | 'reasoning'; text: string } | ToolPart | SpecPart;
 
@@ -45,7 +54,7 @@ interface ToolPart {
 
 /** A chunk of the stream as the Studio reads it. */
 type StreamChunk =
-  | Exclude<ChatChunk, { type: 'tool-call' | 'tool-result' | 'activity' }>
+  | Exclude<ChatChunk, { type: 'tool-call' | 'tool-result' | 'activity' | 'web' }>
   | ToolPart
   | { type: 'finish'; messageMetadata: { flexkitTerminal: true } };
 
@@ -196,7 +205,7 @@ type TextPart = Extract<ChatPart, { text: string }>;
 function applyChunk(
   parts: ChatPart[],
   open: Map<string, TextPart>,
-  chunk: Exclude<ChatChunk, { type: 'tool-call' | 'tool-result' | 'activity' }>
+  chunk: Exclude<ChatChunk, { type: 'tool-call' | 'tool-result' | 'activity' | 'web' }>
 ): void {
   if (chunk.type === 'text-start' || chunk.type === 'reasoning-start') {
     const part: TextPart = { type: chunk.type === 'text-start' ? 'text' : 'reasoning', text: '' };
@@ -370,6 +379,8 @@ export function createLocalAgentChats({
 
     const open = new Map<string, TextPart>();
     const tools = new Map<string, ToolPart>();
+    /** The reply's record of what it sent to the web, once there is something in it. */
+    let web: ToolPart | null = null;
     // No way to Flexkit (signed out, or the platform has the feature off) is not a reason to refuse the turn.
     const mcp = (await relay?.open(projectId, { onApproval: askPerson }).catch(() => null)) ?? null;
     const readable = (await folders?.(projectId).catch(() => [])) ?? [];
@@ -454,6 +465,29 @@ export function createLocalAgentChats({
             tools.set(chunk.id, part);
             run.parts.push(part);
             push(part);
+          }
+        } else if (chunk.type === 'web') {
+          const items = web ? (web.data.items as unknown[]) : [];
+
+          if (items.length < WEB_ITEM_LIMIT) {
+            const next: ToolPart = {
+              type: WEB_PART_TYPE,
+              id: `local-web-${run.id}`,
+              data: {
+                items: [...items, { kind: chunk.kind, text: chunk.text.slice(0, WEB_TEXT_LIMIT) }],
+                status: 'done',
+              },
+            };
+
+            if (web) {
+              run.parts[run.parts.indexOf(web)] = next;
+            } else {
+              run.parts.push(next);
+            }
+
+            web = next;
+            // The same id replaces the record in the page.
+            push(next);
           }
         } else if (chunk.type === 'tool-result') {
           const started = tools.get(chunk.id);

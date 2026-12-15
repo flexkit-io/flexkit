@@ -47,6 +47,10 @@ const DISABLED_FEATURES = [
  * rules out; sign-in still comes from their own Codex home. The sandbox is
  * read-only as a second guard behind the tools being off.
  *
+ * Every turn has Codex's own web search on (`web_search="live"`), which
+ * also opens pages. It runs at Codex's provider, not on this computer, and
+ * needs no approval. Commands still have no network.
+ *
  * With folders to read, Codex gets its shell, which is how it reads files,
  * under a permission profile instead of the read-only sandbox: that sandbox
  * blocks writing but lets commands read the whole disk. The profile lets
@@ -74,6 +78,8 @@ export function codexArgs({
     '--ignore-user-config',
     '--ignore-rules',
     '--skip-git-repo-check',
+    '-c',
+    'web_search="live"',
     ...(folders.length === 0
       ? ['-c', 'sandbox_mode="read-only"']
       : [
@@ -200,6 +206,40 @@ export function createCodexTranslator(): TurnTranslator {
     return chunks;
   }
 
+  /**
+   * A web search or an opened page. Codex says what it was only when it is
+   * done, so the record of it is made then.
+   */
+  function webSearch(item: { [key: string]: unknown }, finished: boolean): ChatChunk[] {
+    if (typeof item.id !== 'string') {
+      return [];
+    }
+
+    const chunks: ChatChunk[] = [];
+
+    if (!calls.has(item.id)) {
+      calls.add(item.id);
+      chunks.push({ type: 'activity', id: item.id, label: 'Using the web' });
+    }
+
+    if (finished) {
+      const action = isRecord(item.action) ? item.action : {};
+      const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
+      const url = text(action.url);
+      const query = text(action.query) ?? text(item.query);
+
+      if (url) {
+        chunks.push({ type: 'web', kind: 'page', text: url });
+      } else if (query) {
+        chunks.push({ type: 'web', kind: 'search', text: query });
+      }
+
+      chunks.push({ type: 'tool-result', id: item.id, error: null });
+    }
+
+    return chunks;
+  }
+
   return {
     push: (line) => {
       let event: unknown;
@@ -235,6 +275,12 @@ export function createCodexTranslator(): TurnTranslator {
         event.item.type === 'command_execution'
       ) {
         return command(event.item, event.type === 'item.completed');
+      } else if (
+        (event.type === 'item.started' || event.type === 'item.completed') &&
+        isRecord(event.item) &&
+        event.item.type === 'web_search'
+      ) {
+        return webSearch(event.item, event.type === 'item.completed');
       } else if (event.type === 'item.completed' && isRecord(event.item) && typeof event.item.text === 'string') {
         const kind =
           event.item.type === 'agent_message' ? 'text' : event.item.type === 'reasoning' ? 'reasoning' : null;

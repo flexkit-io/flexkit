@@ -28,7 +28,14 @@ test("a turn names the session first and resumes it afterwards, with the person'
     assert.ok(first.includes(flag) && later.includes(flag), flag);
   }
 
-  assert.equal(first[first.indexOf('--tools') + 1], '');
+  // The web tools are the only built-in ones, and nothing can prompt.
+  assert.equal(first[first.indexOf('--tools') + 1], 'WebSearch,WebFetch');
+  assert.deepEqual(first.slice(first.indexOf('--allowedTools') + 1, first.indexOf('--allowedTools') + 5), [
+    'WebSearch',
+    'WebFetch',
+    '--permission-prompts',
+    'none',
+  ]);
   assert.ok(!first.includes('--bare'));
 });
 
@@ -316,7 +323,8 @@ test("a Codex turn starts a session first and resumes it afterwards, with tools 
 
   for (const args of [first, later]) {
     assert.ok(args.includes('--ignore-user-config') && args.includes('--ignore-rules'));
-    assert.equal(args[args.indexOf('-c') + 1], 'sandbox_mode="read-only"');
+    assert.ok(args.includes('sandbox_mode="read-only"'));
+    assert.ok(args.includes('web_search="live"'));
 
     for (const feature of ['apps', 'plugins', 'hooks', 'shell_tool', 'unified_exec', 'browser_use', 'computer_use']) {
       assert.equal(args[args.indexOf(feature) - 1], '--disable', feature);

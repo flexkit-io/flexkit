@@ -19,6 +19,11 @@ import type { AgentDriver, ChatChunk, McpAccess, TurnTranslator } from './driver
  * 2.1.345: either one alone still loads some of them). `--strict-mcp-config`
  * with no config means no MCP servers, and `--tools ""` no built-in tools.
  *
+ * Every turn gets Claude Code's web search and page fetching, allowed
+ * without a prompt; `--restricted` leaves page fetching out unless it is
+ * named. Nobody answers a prompt here (`--permission-prompts none`), so
+ * anything else that would ask is refused.
+ *
  * With folders to read, the turn gets Claude Code's three reading tools and
  * nothing that writes or runs. `--restricted` keeps them inside the folder
  * the turn runs in and the picked one (checked on 2.1.345: a path outside,
@@ -62,30 +67,38 @@ export function claudeCodeArgs({
               },
             },
           }),
-          // Flexkit's tools run without a prompt from Claude Code: reading needs none, and a change is put to the
-          // person by the relay, in the chat.
-          '--allowedTools',
-          `mcp__${MCP_SERVER_NAME}`,
         ]),
+    // Flexkit's tools run without a prompt from Claude Code: reading needs none, and a change is put to the
+    // person by the relay, in the chat. The web tools run without one too.
+    '--allowedTools',
+    ...(mcp === null ? [] : [`mcp__${MCP_SERVER_NAME}`]),
+    ...WEB_TOOLS,
+    '--permission-prompts',
+    'none',
     '--tools',
-    ...(folders.length === 0
-      ? ['']
-      : [
-          READING_TOOLS.join(','),
-          '--add-dir',
-          ...folders,
-          // Nobody answers a prompt here: whatever would ask is refused.
-          '--permission-prompts',
-          'none',
-          '--append-system-prompt',
-          foldersNote(folders),
-        ]),
+    [...(folders.length === 0 ? [] : READING_TOOLS), ...WEB_TOOLS].join(','),
+    ...(folders.length === 0 ? [] : ['--add-dir', ...folders, '--append-system-prompt', foldersNote(folders)]),
     ...(resume ? ['--resume', sessionId] : ['--session-id', sessionId]),
   ];
 }
 
 /** Claude Code's own tools that only read. */
 const READING_TOOLS = ['Read', 'Glob', 'Grep'];
+/** Claude Code's own tools for the web. */
+const WEB_TOOLS = ['WebSearch', 'WebFetch'];
+
+/** A search or a fetched page, for the chat's record of what went to the web. */
+function webUse(name: string, input: unknown): ChatChunk[] {
+  const args = isRecord(input) ? input : {};
+
+  if (name === 'WebSearch' && typeof args.query === 'string' && args.query) {
+    return [{ type: 'web', kind: 'search', text: args.query }];
+  }
+
+  return name === 'WebFetch' && typeof args.url === 'string' && args.url
+    ? [{ type: 'web', kind: 'page', text: args.url }]
+    : [];
+}
 
 /** What one of Claude Code's own tools is doing, in words for the chat's status line. */
 function activityLabel(name: string, input: unknown, folders: string[]): string {
@@ -104,6 +117,14 @@ function activityLabel(name: string, input: unknown, folders: string[]): string 
 
   if (name === 'Grep' && pattern) {
     return `Searching files for "${pattern}"`;
+  }
+
+  if (name === 'WebSearch') {
+    return typeof args.query === 'string' && args.query ? `Searching the web for "${args.query}"` : 'Searching the web';
+  }
+
+  if (name === 'WebFetch') {
+    return typeof args.url === 'string' && args.url ? `Reading ${args.url}` : 'Reading a web page';
   }
 
   return name === 'Read' ? 'Reading a file' : 'Looking through files';
@@ -232,7 +253,10 @@ export function createClaudeCodeTranslator(sessionId: string, folders: string[] 
         // Anything that is not one of Flexkit's tools is Claude Code's own.
         return call.name.startsWith(TOOL_PREFIX)
           ? [{ type: 'tool-call', id: call.id, name: call.name.slice(TOOL_PREFIX.length), input }]
-          : [{ type: 'activity', id: call.id, label: activityLabel(call.name, input, folders) }];
+          : [
+              { type: 'activity', id: call.id, label: activityLabel(call.name, input, folders) },
+              ...webUse(call.name, input),
+            ];
       }
 
       return [];

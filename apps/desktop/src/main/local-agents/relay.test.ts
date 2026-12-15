@@ -371,7 +371,7 @@ test('with a relay URL both agents get Flexkit as their only MCP server', () => 
   assert.ok(claude.includes('--strict-mcp-config') && claude.includes('--restricted'));
   // It would turn the relay off too.
   assert.ok(!claude.includes('--safe-mode'));
-  assert.equal(claude[claude.indexOf('--tools') + 1], '');
+  assert.equal(claude[claude.indexOf('--tools') + 1], 'WebSearch,WebFetch');
   assert.ok(claudeCodeArgs({ sessionId: 's', resume: false }).includes('--safe-mode'));
 
   assert.ok(codex.includes(`mcp_servers.flexkit.url="${url}"`));

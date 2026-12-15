@@ -163,23 +163,25 @@ test('with folders, Claude Code gets its reading tools only, confined to them', 
     folders: ['/Users/someone/data', '/Users/someone/My Files'],
   });
 
-  assert.equal(args[args.indexOf('--tools') + 1], 'Read,Glob,Grep');
+  assert.equal(args[args.indexOf('--tools') + 1], 'Read,Glob,Grep,WebSearch,WebFetch');
   assert.deepEqual(args.slice(args.indexOf('--add-dir') + 1, args.indexOf('--add-dir') + 4), [
     '/Users/someone/data',
     '/Users/someone/My Files',
-    '--permission-prompts',
+    '--append-system-prompt',
   ]);
+  // The reading tools are not pre-allowed: they are confined to the folders instead.
+  assert.ok(!args.slice(args.indexOf('--allowedTools'), args.indexOf('--permission-prompts')).includes('Read'));
   assert.equal(args[args.indexOf('--permission-prompts') + 1], 'none');
   assert.ok(args.includes('--restricted'));
   assert.deepEqual(args.slice(-2), ['--session-id', 's']);
 
-  for (const tool of ['Bash', 'Write', 'Edit', 'WebFetch']) {
+  for (const tool of ['Bash', 'Write', 'Edit']) {
     assert.ok(!args.some((arg, index) => args[index - 1] !== '--append-system-prompt' && arg.includes(tool)), tool);
   }
 
   const without = claudeCodeArgs({ sessionId: 's', resume: false });
 
-  assert.equal(without[without.indexOf('--tools') + 1], '');
+  assert.equal(without[without.indexOf('--tools') + 1], 'WebSearch,WebFetch');
   assert.ok(!without.includes('--add-dir'));
 });
 

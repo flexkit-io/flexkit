@@ -110,6 +110,12 @@ export interface LocalApprovalData {
   tool: string;
 }
 
+/** What a local agent's reply sent to the web, as the desktop app records it (`data-local-web`). */
+export interface LocalWebData {
+  /** Searches and opened pages, in the order they happened. */
+  items: { kind: 'search' | 'page'; text: string }[];
+}
+
 /** The person's answer to a change a local agent is waiting to make. */
 export async function decideLocalApproval(
   projectId: string,

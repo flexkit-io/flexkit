@@ -15,6 +15,7 @@ import {
   DatabaseZapIcon,
   DownloadIcon,
   FileTextIcon,
+  GlobeIcon,
   HistoryIcon,
   LibraryIcon,
   LinkIcon,
@@ -32,7 +33,7 @@ import { getDesktop } from '../../core/desktop';
 import { Link } from 'react-router-dom';
 import { Button, MessageResponse, Sources, SourcesContent, SourcesTrigger } from '../../ui';
 import { decideLocalApproval } from './local-agents/api';
-import type { LocalApprovalData } from './local-agents/api';
+import type { LocalApprovalData, LocalWebData } from './local-agents/api';
 import useSWR from 'swr';
 import { createApiClient, fetcher, paths } from './api';
 import { ApprovalCard } from './approval-card';
@@ -812,6 +813,10 @@ export function MessagePart({
 
   if (part.type === LOCAL_APPROVAL_PART_TYPE) {
     return <LocalApprovalPart data={getPartData<LocalApprovalData>(part)} />;
+  }
+
+  if (part.type === LOCAL_WEB_PART_TYPE) {
+    return <LocalWebPart data={getPartData<LocalWebData>(part)} />;
   }
 
   if (part.type === 'data-user-question') {
@@ -1602,6 +1607,43 @@ function LocalApprovalPart({ data }: { data: LocalApprovalData }): JSX.Element {
         <p className="fk:mt-2 fk:text-xs fk:text-muted-foreground">{LOCAL_APPROVAL_OUTCOMES[data.status]}.</p>
       )}
       {error ? <p className="fk:mt-2 fk:text-xs fk:text-destructive">{error}</p> : null}
+    </ToolMessage>
+  );
+}
+
+const LOCAL_WEB_PART_TYPE = 'data-local-web';
+
+/**
+ * What a local agent's reply sent to the web: its searches and the pages it
+ * opened. A local agent uses the web without asking, so this stays in the
+ * chat as the record. The addresses are text, not links: they came from the
+ * agent.
+ */
+function LocalWebPart({ data }: { data: LocalWebData }): JSX.Element | null {
+  const items = Array.isArray(data.items) ? data.items : [];
+
+  if (items.length === 0) {
+    return null;
+  }
+
+  return (
+    <ToolMessage>
+      <details>
+        <summary className="fk:flex fk:cursor-pointer fk:items-center fk:gap-1.5 fk:text-xs fk:font-medium">
+          <GlobeIcon className="fk:size-3.5" />
+          Web activity ({items.length.toString()})
+        </summary>
+        <ul className="fk:mt-2 fk:space-y-1 fk:text-xs">
+          {items.map((item, index) => (
+            <li className="fk:flex fk:gap-2" key={index}>
+              <span className="fk:shrink-0 fk:text-muted-foreground">
+                {item.kind === 'search' ? 'Searched' : 'Opened'}
+              </span>
+              <span className="fk:min-w-0 fk:break-all">{item.text}</span>
+            </li>
+          ))}
+        </ul>
+      </details>
     </ToolMessage>
   );
 }

@@ -22,6 +22,8 @@ export type ChatChunk =
   | { type: 'tool-call'; id: string; name: string; input: unknown }
   /** The agent did something on this computer itself, such as reading a file. It ends with a `tool-result`. */
   | { type: 'activity'; id: string; label: string }
+  /** The agent searched the web or opened a page. Kept in the chat as a record, unlike an activity. */
+  | { type: 'web'; kind: 'search' | 'page'; text: string }
   | { type: 'tool-result'; id: string; error: string | null };
 
 /** The name the Flexkit MCP server has in an agent's configuration. */
@@ -74,6 +76,8 @@ export function foldersNote(folders: readonly string[]): string {
       : 'The person lets you read the files in these folders on their computer:',
     ...folders,
     'You can list, search and read them. You cannot change files, and nothing else on the computer is yours to read.',
+    // Without this, an agent asked about the project has gone looking for it in the files.
+    "They are the person's own files, not the Flexkit project: for the project's content and schema, use the Flexkit tools.",
   ].join('\n');
 }
 
