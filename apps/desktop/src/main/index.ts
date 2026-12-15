@@ -11,6 +11,7 @@ import { claudeCodeDriver } from './local-agents/claude-code.ts';
 import { codexDriver } from './local-agents/codex.ts';
 import { defaultDetectDeps } from './local-agents/detect.ts';
 import { isLocalAgentsEnabled } from './local-agents/flag.ts';
+import { callToolWithApproval } from './local-agents/mcp-call.ts';
 import { createGrantExchange, createMcpRelay } from './local-agents/relay.ts';
 import { createLocalAgentHandler, matchLocalAgentPath, withLocalAgentRoutes } from './local-agents/routes.ts';
 import type { LocalAgentHandler } from './local-agents/routes.ts';
@@ -76,6 +77,8 @@ function createLocalAgents(): { handle: LocalAgentHandler; shutdown: () => void 
       origin: `https://${__FLEXKIT_DOMAIN__ || 'flexkit.io'}`,
       getSessionToken: async () => sessionStore.get(),
     }),
+    // A change an agent asks for is put to the person in the chat; see the relay.
+    callTool: callToolWithApproval,
   });
   const chats = createLocalAgentChats({
     dir: join(root, 'chats'),

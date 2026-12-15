@@ -10,8 +10,8 @@
  * arrives in pieces the size of a message rather than word by word.
  */
 
-import { MCP_SERVER_NAME, runTurnProcess } from './driver.ts';
-import type { AgentDriver, ChatChunk, TurnTranslator } from './driver.ts';
+import { APPROVAL_WAIT_SECONDS, MCP_SERVER_NAME, RELAY_KEY_ENV, runTurnProcess } from './driver.ts';
+import type { AgentDriver, ChatChunk, McpAccess, TurnTranslator } from './driver.ts';
 
 /**
  * Features that give Codex something to act with or load the person's own
@@ -45,13 +45,7 @@ const DISABLED_FEATURES = [
  * rules out; sign-in still comes from their own Codex home. The sandbox is
  * read-only as a second guard behind the tools being off.
  */
-export function codexArgs({
-  sessionId,
-  mcpUrl = null,
-}: {
-  sessionId: string | null;
-  mcpUrl?: string | null;
-}): string[] {
+export function codexArgs({ sessionId, mcp = null }: { sessionId: string | null; mcp?: McpAccess | null }): string[] {
   return [
     'exec',
     ...(sessionId === null ? [] : ['resume']),
@@ -62,7 +56,25 @@ export function codexArgs({
     '-c',
     'sandbox_mode="read-only"',
     // The value is TOML: a JSON string is one.
-    ...(mcpUrl === null ? [] : ['-c', `mcp_servers.${MCP_SERVER_NAME}.url=${JSON.stringify(mcpUrl)}`]),
+    ...(mcp === null
+      ? []
+      : [
+          '-c',
+          `mcp_servers.${MCP_SERVER_NAME}.url=${JSON.stringify(mcp.url)}`,
+          // Codex reads the key from its environment, so it is not among the arguments.
+          '-c',
+          `mcp_servers.${MCP_SERVER_NAME}.bearer_token_env_var=${JSON.stringify(RELAY_KEY_ENV)}`,
+          ...(mcp.writes
+            ? [
+                // A tool that changes things would be refused here, where Codex has nobody to ask. The relay puts
+                // the change to the person in the chat instead, and the call waits for their answer.
+                '-c',
+                `mcp_servers.${MCP_SERVER_NAME}.default_tools_approval_mode="approve"`,
+                '-c',
+                `mcp_servers.${MCP_SERVER_NAME}.tool_timeout_sec=${APPROVAL_WAIT_SECONDS.toString()}`,
+              ]
+            : []),
+        ]),
     ...DISABLED_FEATURES.flatMap((feature) => ['--disable', feature]),
     ...(sessionId === null ? [] : [sessionId]),
     '-',

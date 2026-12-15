@@ -94,6 +94,8 @@ function agentChange(change: () => Promise<LocalAgentStatus | null>): Promise<Re
  * - `POST /chats/<id>/messages` (or `/follow-ups`) with `{ content }`: the next turn.
  * - `GET /chats/<id>/stream?workflowRunId=&startIndex=`: the turn's stream.
  * - `POST /chats/<id>/stop`: stops the running turn.
+ * - `POST /chats/<id>/approvals/<approvalId>` with `{ decision: 'approve' | 'decline' }`: the person's answer to a
+ *   change the agent is waiting to make.
  */
 /** A message with files or an image request: local agents take text only for now. */
 function unsupported(message: { [key: string]: unknown } | null): Response | null {
@@ -111,6 +113,19 @@ async function handleChats(
   [id, action, ...rest]: string[]
 ): Promise<Response> {
   const { method } = request;
+
+  if (id !== undefined && id !== '' && action === 'approvals' && rest.length === 1) {
+    if (method !== 'POST') {
+      return methodNotAllowed('POST');
+    }
+
+    const body = await readBody(request);
+
+    return answer(
+      () => chats.decide(projectId, id, rest[0] ?? '', body?.decision),
+      (decided) => decided
+    );
+  }
 
   if (rest.length > 0 || id === '') {
     return notFound();

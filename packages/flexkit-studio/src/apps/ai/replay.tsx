@@ -31,6 +31,8 @@ import { useConfig } from '../../core/config/config-context';
 import { getDesktop } from '../../core/desktop';
 import { Link } from 'react-router-dom';
 import { Button, MessageResponse, Sources, SourcesContent, SourcesTrigger } from '../../ui';
+import { decideLocalApproval } from './local-agents/api';
+import type { LocalApprovalData } from './local-agents/api';
 import useSWR from 'swr';
 import { createApiClient, fetcher, paths } from './api';
 import { ApprovalCard } from './approval-card';
@@ -808,6 +810,10 @@ export function MessagePart({
     );
   }
 
+  if (part.type === LOCAL_APPROVAL_PART_TYPE) {
+    return <LocalApprovalPart data={getPartData<LocalApprovalData>(part)} />;
+  }
+
   if (part.type === 'data-user-question') {
     return <UserQuestionPart data={getPartData<ReplayDataParts['user-question']>(part)} />;
   }
@@ -1537,6 +1543,65 @@ export function MutationApprovalPart({
       {message.status === 'error' && message.error ? (
         <p className="fk:mt-2 fk:text-xs fk:text-destructive">{message.error.message}</p>
       ) : null}
+    </ToolMessage>
+  );
+}
+
+const LOCAL_APPROVAL_PART_TYPE = 'data-local-approval';
+
+const LOCAL_APPROVAL_OUTCOMES: { [status in Exclude<LocalApprovalData['status'], 'pending'>]: string } = {
+  approved: 'Approved',
+  cancelled: 'Not answered before the reply ended, so nothing was changed',
+  declined: 'Declined, so nothing was changed',
+  expired: 'Not answered in time, so nothing was changed',
+};
+
+/**
+ * A change a local agent (the person's own coding agent, run by the desktop
+ * app) wants to make. The agent waits while the person decides; the text is
+ * the platform's own description of the change, not the agent's.
+ */
+function LocalApprovalPart({ data }: { data: LocalApprovalData }): JSX.Element {
+  const { projectId } = useProjectApi();
+  const [sending, setSending] = useState<'approve' | 'decline' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const isPending = data.status === 'pending';
+
+  function decide(decision: 'approve' | 'decline'): void {
+    if (!projectId || sending) {
+      return;
+    }
+
+    setSending(decision);
+    setError(null);
+    // The card changes when the stream replaces this part with the decided one.
+    decideLocalApproval(projectId, data, decision).catch((reason: unknown) => {
+      setSending(null);
+      setError(reason instanceof Error ? reason.message : 'The answer could not be recorded.');
+    });
+  }
+
+  return (
+    <ToolMessage>
+      <ToolHeader>
+        <ShieldIcon className="fk:size-3.5" />
+        Approval request
+        {isPending ? <LoaderCircle className="fk:ml-1 fk:size-3.5 fk:animate-spin" /> : null}
+      </ToolHeader>
+      <p className="fk:mt-2 fk:whitespace-pre-wrap fk:text-xs">{data.message}</p>
+      {data.status === 'pending' ? (
+        <div className="fk:mt-3 fk:flex fk:gap-2">
+          <Button disabled={sending !== null} onClick={() => decide('approve')} size="sm">
+            Approve
+          </Button>
+          <Button disabled={sending !== null} onClick={() => decide('decline')} size="sm" variant="outline">
+            Decline
+          </Button>
+        </div>
+      ) : (
+        <p className="fk:mt-2 fk:text-xs fk:text-muted-foreground">{LOCAL_APPROVAL_OUTCOMES[data.status]}.</p>
+      )}
+      {error ? <p className="fk:mt-2 fk:text-xs fk:text-destructive">{error}</p> : null}
     </ToolMessage>
   );
 }

@@ -98,6 +98,43 @@ export function setLocalAgentEnabled(projectId: string, id: string, enabled: boo
   return change(localAgentPaths(projectId).agent(id), 'PUT', { enabled });
 }
 
+/** A change a local agent wants to make, as the desktop app puts it in the chat (`data-local-approval`). */
+export interface LocalApprovalData {
+  approvalId: string;
+  chatId: string;
+  /** The platform's own description of the change. */
+  message: string;
+  status: 'pending' | 'approved' | 'declined' | 'cancelled' | 'expired';
+  tool: string;
+}
+
+/** The person's answer to a change a local agent is waiting to make. */
+export async function decideLocalApproval(
+  projectId: string,
+  approval: Pick<LocalApprovalData, 'approvalId' | 'chatId'>,
+  decision: 'approve' | 'decline'
+): Promise<void> {
+  const response = await fetch(
+    `/api/flexkit/${projectId}/local-agent/chats/${encodeURIComponent(approval.chatId)}/approvals/${encodeURIComponent(approval.approvalId)}`,
+    {
+      body: JSON.stringify({ decision }),
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      method: 'POST',
+    }
+  );
+
+  if (!response.ok) {
+    const data: unknown = await response.json().catch(() => null);
+
+    throw new Error(
+      response.status === 404
+        ? 'The agent is no longer waiting for this answer.'
+        : getResponseErrorMessage(data, 'The desktop app could not record that answer.')
+    );
+  }
+}
+
 /** `choose` opens the system's file dialog in the desktop app; `reset` goes back to finding the program. */
 export function changeLocalAgentPath(projectId: string, id: string, action: 'choose' | 'reset'): Promise<LocalAgent> {
   return change(localAgentPaths(projectId).agentPath(id), 'POST', { action });

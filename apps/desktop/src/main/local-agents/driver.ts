@@ -33,6 +33,22 @@ export interface TurnOutcome {
   sessionId: string | null;
 }
 
+/**
+ * Where the agent finds Flexkit's tools: the relay's URL on this computer.
+ * The key for it is in the agent's environment as `RELAY_KEY_ENV`, never in
+ * its arguments, and `writes` says the agent may ask to change records.
+ */
+export interface McpAccess {
+  url: string;
+  writes: boolean;
+}
+
+/** How long an agent is told to wait for a tool: the server keeps a change open for approval for ten minutes. */
+export const APPROVAL_WAIT_SECONDS = 11 * 60;
+
+/** The environment variable that holds the relay key for the agent. */
+export const RELAY_KEY_ENV = 'FLEXKIT_RELAY_KEY';
+
 export interface TurnInput {
   /** The program to start. */
   path: string;
@@ -42,8 +58,8 @@ export interface TurnInput {
   /** The session to continue; null for the conversation's first turn. */
   sessionId: string | null;
   prompt: string;
-  /** The relay URL through which the agent reaches Flexkit's tools; null to run without them. */
-  mcpUrl: string | null;
+  /** The relay through which the agent reaches Flexkit's tools; null to run without them. */
+  mcp: McpAccess | null;
   onChunk: (chunk: ChatChunk) => void;
 }
 

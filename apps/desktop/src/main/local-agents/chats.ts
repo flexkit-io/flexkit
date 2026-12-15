@@ -11,9 +11,9 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { agentEnv } from './driver.ts';
+import { agentEnv, APPROVAL_WAIT_SECONDS, RELAY_KEY_ENV } from './driver.ts';
 import type { AgentDriver, ChatChunk, RunningTurn } from './driver.ts';
-import type { McpRelay } from './relay.ts';
+import type { ApprovalAnswer, ApprovalRequest, McpRelay } from './relay.ts';
 import { splitRichOutput } from './rich-output.ts';
 import type { SpecPart } from './rich-output.ts';
 import { LocalAgentRefusal } from './service.ts';
@@ -25,6 +25,10 @@ export const LOCAL_MODEL_PREFIX = 'local-agent/';
 const CHAT_ID = /^local-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const PROMPT_LIMIT = 200_000;
 const TITLE_LIMIT = 60;
+/** How long a change waits for the person's answer: as long as the server keeps it open. */
+const APPROVAL_TTL_MS = 10 * 60 * 1000;
+/** The part that asks the person to approve a change a local agent wants to make. */
+const APPROVAL_PART_TYPE = 'data-local-approval';
 
 /** A stored part of a reply: text, reasoning, one tool call as the chat shows it, or a piece of a chart or table (both `data-*` parts). */
 export type ChatPart = { type: 'text' | 'reasoning'; text: string } | ToolPart | SpecPart;
@@ -102,12 +106,16 @@ interface Frame {
   chunk: StreamChunk;
 }
 
+type ApprovalStatus = 'approved' | 'declined' | 'cancelled' | 'expired';
+
 interface Run {
   id: string;
   frames: Frame[];
   finished: boolean;
   parts: ChatPart[];
   turn: RunningTurn | null;
+  /** Changes waiting for the person's answer, by approval id. */
+  approvals: Map<string, (answer: ApprovalAnswer, status: ApprovalStatus) => void>;
   /** Called whenever a frame is added. */
   listeners: Set<() => void>;
   /** Settles once the turn's outcome is saved. */
@@ -123,6 +131,13 @@ export interface LocalAgentChats {
   status: (projectId: string, chatId: string) => Promise<ChatStatus | null>;
   /** The turn's stream from `startIndex` on; null when the app no longer has it. */
   stream: (chatId: string, runId: string, startIndex: number) => Response | null;
+  /** Records the person's answer to a change the agent is waiting on. Null when nothing is waiting under that id. */
+  decide: (
+    projectId: string,
+    chatId: string,
+    approvalId: string,
+    decision: unknown
+  ) => Promise<{ approval: { id: string; status: 'approved' | 'declined' } } | null>;
   /** Stops the running turn and returns the reply as far as it got. */
   stop: (projectId: string, chatId: string) => Promise<{ message: ChatMessage } | null>;
   /** Stops every running turn; the app is quitting. */
@@ -314,6 +329,7 @@ export function createLocalAgentChats({
       finished: false,
       parts: [],
       turn: null,
+      approvals: new Map(),
       listeners: new Set(),
       saved: Promise.resolve(),
     };
@@ -349,7 +365,48 @@ export function createLocalAgentChats({
     const open = new Map<string, TextPart>();
     const tools = new Map<string, ToolPart>();
     // No way to Flexkit (signed out, or the platform has the feature off) is not a reason to refuse the turn.
-    const mcp = (await relay?.open(projectId).catch(() => null)) ?? null;
+    const mcp = (await relay?.open(projectId, { onApproval: askPerson }).catch(() => null)) ?? null;
+
+    /**
+     * Shows a change the agent wants to make as a question in the chat and
+     * waits for the answer. The agent's tool call waits with it.
+     */
+    function askPerson(request: ApprovalRequest): Promise<ApprovalAnswer> {
+      return new Promise((resolve) => {
+        const id = `local-approval-${randomUUID()}`;
+        let part: ToolPart = {
+          type: APPROVAL_PART_TYPE,
+          id,
+          data: {
+            approvalId: id,
+            chatId: stored.chat.id,
+            tool: request.tool,
+            message: request.message,
+            status: 'pending',
+          },
+        };
+        const settle = (answer: ApprovalAnswer, status: ApprovalStatus): void => {
+          if (!run.approvals.delete(id)) {
+            return;
+          }
+
+          clearTimeout(timer);
+
+          const settled: ToolPart = { ...part, data: { ...part.data, status } };
+
+          run.parts[run.parts.indexOf(part)] = settled;
+          part = settled;
+          // The same id replaces the question in the page.
+          push(settled);
+          resolve(answer);
+        };
+        const timer = setTimeout(() => settle('cancel', 'expired'), APPROVAL_TTL_MS);
+
+        run.approvals.set(id, settle);
+        run.parts.push(part);
+        push(part);
+      });
+    }
 
     function push(chunk: Frame['chunk']): void {
       run.frames.push({ index: run.frames.length, chunk });
@@ -363,10 +420,21 @@ export function createLocalAgentChats({
     run.turn = driver.start({
       path: target.path,
       cwd,
-      env: agentEnv(env, target.searchPath),
+      // The relay key goes in the environment, which other people on the computer cannot read.
+      env: {
+        ...agentEnv(env, target.searchPath),
+        ...(mcp
+          ? {
+              [RELAY_KEY_ENV]: mcp.key,
+              // Claude Code gives up on a tool after a minute and calls it again unless told how long to wait;
+              // a change waits for the person much longer than that. Codex is told in its arguments.
+              MCP_TOOL_TIMEOUT: (APPROVAL_WAIT_SECONDS * 1000).toString(),
+            }
+          : {}),
+      },
       sessionId: stored.sessionId,
       prompt: content,
-      mcpUrl: mcp?.url ?? null,
+      mcp: mcp ? { url: mcp.url, writes: true } : null,
       onChunk: (chunk) => {
         if (chunk.type === 'tool-call') {
           const part = toolPart(chunk.id, chunk.name, chunk.input);
@@ -396,6 +464,11 @@ export function createLocalAgentChats({
     run.saved = run.turn.done.then(async (outcome) => {
       const finishedAt = now().toISOString();
       mcp?.close();
+
+      // A question nobody answered before the turn ended is no longer open.
+      for (const settle of [...run.approvals.values()]) {
+        settle('cancel', 'cancelled');
+      }
 
       // A call cut short by a stop has no result; it is not left spinning.
       for (const started of tools.values()) {
@@ -553,6 +626,23 @@ export function createLocalAgentChats({
           'x-flexkit-stream-version': '2',
         },
       });
+    },
+    decide: async (projectId, chatId, approvalId, decision) => {
+      if (decision !== 'approve' && decision !== 'decline') {
+        throw new LocalAgentRefusal('Approve or decline the change.');
+      }
+
+      const settle = (await load(projectId, chatId)) ? runs.get(chatId)?.approvals.get(approvalId) : undefined;
+
+      if (!settle) {
+        return null;
+      }
+
+      const status = decision === 'approve' ? 'approved' : 'declined';
+
+      settle(decision === 'approve' ? 'accept' : 'decline', status);
+
+      return { approval: { id: approvalId, status } };
     },
     stop: async (projectId, chatId) => {
       const run = runs.get(chatId);

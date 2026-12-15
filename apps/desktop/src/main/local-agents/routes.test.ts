@@ -72,6 +72,15 @@ function fakeChats(calls: string[] = []): LocalAgentChats {
 
       return reply(chatId, { workflowRunId: 'run-2' } as never);
     },
+    decide: (_projectId, chatId, approvalId, decision) => {
+      calls.push(`decide:${chatId}:${approvalId}:${String(decision)}`);
+
+      return decision === 'approve' || decision === 'decline'
+        ? reply(chatId, {
+            approval: { id: approvalId, status: decision === 'approve' ? 'approved' : 'declined' },
+          } as never)
+        : Promise.reject(new LocalAgentRefusal('Approve or decline the change.'));
+    },
     detail: (_projectId, chatId) => reply(chatId, { messages: [] } as never),
     status: (_projectId, chatId) => reply(chatId, { latestMessage: null } as never),
     stream: (chatId, runId, startIndex) => {

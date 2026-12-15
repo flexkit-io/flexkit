@@ -8,8 +8,8 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { MCP_SERVER_NAME, runTurnProcess } from './driver.ts';
-import type { AgentDriver, ChatChunk, TurnTranslator } from './driver.ts';
+import { MCP_SERVER_NAME, RELAY_KEY_ENV, runTurnProcess } from './driver.ts';
+import type { AgentDriver, ChatChunk, McpAccess, TurnTranslator } from './driver.ts';
 
 /**
  * The arguments of a turn.
@@ -24,11 +24,11 @@ import type { AgentDriver, ChatChunk, TurnTranslator } from './driver.ts';
 export function claudeCodeArgs({
   sessionId,
   resume,
-  mcpUrl = null,
+  mcp = null,
 }: {
   sessionId: string;
   resume: boolean;
-  mcpUrl?: string | null;
+  mcp?: McpAccess | null;
 }): string[] {
   return [
     '-p',
@@ -40,12 +40,22 @@ export function claudeCodeArgs({
     '--strict-mcp-config',
     // `--safe-mode` turns off every MCP server, this one included, so with Flexkit's
     // tools the turn relies on `--restricted` and the empty folder it runs in.
-    ...(mcpUrl === null
+    ...(mcp === null
       ? ['--safe-mode']
       : [
           '--mcp-config',
-          JSON.stringify({ mcpServers: { [MCP_SERVER_NAME]: { type: 'http', url: mcpUrl } } }),
-          // Flexkit's tools run without a prompt: the token behind the relay is read-only.
+          // Claude Code fills in the key from its environment, so it is not among the arguments.
+          JSON.stringify({
+            mcpServers: {
+              [MCP_SERVER_NAME]: {
+                type: 'http',
+                url: mcp.url,
+                headers: { Authorization: `Bearer \${${RELAY_KEY_ENV}}` },
+              },
+            },
+          }),
+          // Flexkit's tools run without a prompt from Claude Code: reading needs none, and a change is put to the
+          // person by the relay, in the chat.
           '--allowedTools',
           `mcp__${MCP_SERVER_NAME}`,
         ]),
@@ -273,7 +283,7 @@ export const claudeCodeDriver: AgentDriver = {
 
     return runTurnProcess({
       input,
-      args: claudeCodeArgs({ sessionId, resume: input.sessionId !== null, mcpUrl: input.mcpUrl }),
+      args: claudeCodeArgs({ sessionId, resume: input.sessionId !== null, mcp: input.mcp }),
       translator: createClaudeCodeTranslator(sessionId),
       name: 'Claude Code',
     });

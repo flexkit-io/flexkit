@@ -2,14 +2,22 @@
  * The MCP relay: how a local agent reaches Flexkit without a sign-in of its
  * own.
  *
- * The agent is given a URL on this computer (`http://127.0.0.1:<port>/<secret>/mcp`).
- * Whatever it sends there is passed on to Flexkit's MCP server with a
- * short-lived token the app gets by exchanging the Studio session it already
- * holds. The token never leaves the main process: the agent only ever sees
- * the loopback URL, which stops working when its turn ends.
+ * The agent is given a URL on this computer (`http://127.0.0.1:<port>/mcp`)
+ * and a key for it. Whatever it sends there is passed on to Flexkit's MCP
+ * server with a short-lived token the app gets by exchanging the Studio
+ * session it already holds. The token never leaves the main process: the
+ * agent only ever holds the key, which stops working when its turn ends. The
+ * key reaches the agent in its environment, not its arguments, which other
+ * people on the computer could read.
  *
- * The relay passes MCP messages through as they are. What the agent may do is
- * decided by the token (one project, read-only), on the server.
+ * With a read-only token the relay passes MCP messages through as they are,
+ * and what the agent may do is decided by the token, on the server.
+ *
+ * With a token that may write, the relay makes every tool call itself. The
+ * server asks before it changes anything (MCP elicitation), and the one who
+ * answers must be the person, not the agent: so the agent's call waits here
+ * while the question is shown in the chat, and the agent never gets to send
+ * an answer of its own.
  */
 
 import { randomBytes } from 'node:crypto';
@@ -25,19 +33,61 @@ export interface McpGrant {
   url: string;
   /** When the token stops working, in milliseconds since the epoch. */
   expiresAt: number;
+  /** False for a token that may change records, each change after the person approves it. */
+  readOnly: boolean;
 }
+
+/** The person's answer to a change: `cancel` is no answer (the turn ended, or the question ran out of time). */
+export type ApprovalAnswer = 'accept' | 'decline' | 'cancel';
+
+/** A change the server wants approved before it makes it. */
+export interface ApprovalRequest {
+  /** The tool the agent called. */
+  tool: string;
+  /** The server's own description of the change. */
+  message: string;
+}
+
+/**
+ * Calls one tool on Flexkit's MCP server and answers its approval question
+ * with `ask`. The real one is in `mcp-call.ts`.
+ */
+export type ToolCaller = (call: {
+  url: string;
+  /** The token to send; asked for on every request, since an approval can outlast one. */
+  getToken: () => Promise<string>;
+  name: string;
+  args: unknown;
+  ask: (message: string) => Promise<ApprovalAnswer>;
+}) => Promise<unknown>;
 
 export interface McpRelaySession {
   /** The URL to give the agent. */
   url: string;
-  /** Ends the session; the URL answers 404 from then on. */
+  /** What the agent must send as its bearer token. */
+  key: string;
+  /** Ends the session; the key is refused from then on. */
   close: () => void;
 }
 
 export interface McpRelay {
-  /** Opens a session for one turn in one project. Rejects when no token can be had (signed out, or the feature is off on the server). */
-  open: (projectId: string) => Promise<McpRelaySession>;
+  /**
+   * Opens a session for one turn in one project. Rejects when no token can be
+   * had (signed out, or the feature is off on the server). With `onApproval`
+   * the agent may also change records, each change once `onApproval` says the
+   * person accepted it; where the server does not allow that, the session is
+   * read-only all the same.
+   */
+  open: (
+    projectId: string,
+    options?: { onApproval?: (request: ApprovalRequest) => Promise<ApprovalAnswer> }
+  ) => Promise<McpRelaySession>;
   shutdown: () => void;
+}
+
+interface Session {
+  projectId: string;
+  onApproval: ((request: ApprovalRequest) => Promise<ApprovalAnswer>) | null;
 }
 
 const BODY_LIMIT = 4 * 1024 * 1024;
@@ -71,37 +121,99 @@ function refuse(response: ServerResponse, status: number, message: string): void
   response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: message }));
 }
 
+function isRecord(value: unknown): value is { [key: string]: unknown } {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** The session key of a request: `Authorization: Bearer <key>`. */
+function keyOf(request: IncomingMessage): string | null {
+  const match = /^Bearer ([0-9a-f]{64})$/.exec(request.headers.authorization ?? '');
+
+  return match?.[1] ?? null;
+}
+
 export function createMcpRelay({
   getGrant,
+  callTool,
   fetchUpstream = fetch,
   now = Date.now,
 }: {
-  /** Exchanges the app's Studio session for a token for this project. */
-  getGrant: (projectId: string) => Promise<McpGrant>;
+  /** Exchanges the app's Studio session for a token for this project; `write` asks for one that may change records. */
+  getGrant: (projectId: string, options: { write: boolean }) => Promise<McpGrant>;
+  /** Without it no session can change anything. */
+  callTool?: ToolCaller;
   fetchUpstream?: typeof fetch;
   now?: () => number;
 }): McpRelay {
-  const sessions = new Map<string, { projectId: string }>();
+  const sessions = new Map<string, Session>();
   const grants = new Map<string, Promise<McpGrant>>();
   let listening: Promise<{ server: Server; port: number }> | null = null;
 
-  /** The project's token, exchanged again when the last one is about to end. */
-  async function grantFor(projectId: string, { fresh = false } = {}): Promise<McpGrant> {
-    const cached = fresh ? undefined : await grants.get(projectId)?.catch(() => undefined);
+  /** The session's token, exchanged again when the last one is about to end. */
+  async function grantFor(session: Session, { fresh = false } = {}): Promise<McpGrant> {
+    const write = session.onApproval !== null && callTool !== undefined;
+    const cacheKey = `${session.projectId}\0${write ? 'write' : 'read'}`;
+    const cached = fresh ? undefined : await grants.get(cacheKey)?.catch(() => undefined);
 
     if (cached && cached.expiresAt - now() > REFRESH_MARGIN_MS) {
       return cached;
     }
 
-    const next = getGrant(projectId);
+    const next = getGrant(session.projectId, { write });
 
-    grants.set(projectId, next);
+    grants.set(cacheKey, next);
 
     return next;
   }
 
-  async function forward(request: IncomingMessage, body: Buffer, projectId: string, retry: boolean): Promise<Response> {
-    const grant = await grantFor(projectId, { fresh: retry });
+  /**
+   * A tool call on a session that may write: made here, so that the server's
+   * question about a change goes to the person and never to the agent. The
+   * agent's request stays open until the tool has answered.
+   */
+  async function callForAgent(
+    message: { [key: string]: unknown },
+    session: Session,
+    grant: McpGrant,
+    response: ServerResponse
+  ): Promise<void> {
+    const { onApproval } = session;
+    const params = isRecord(message.params) ? message.params : {};
+    const { name } = params;
+    const answer = (result: unknown): void => {
+      if (!response.destroyed) {
+        response
+          .writeHead(200, { 'Content-Type': 'application/json' })
+          .end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }));
+      }
+    };
+
+    if (!callTool || !onApproval || typeof name !== 'string' || message.id === undefined) {
+      refuse(response, 400, 'Not a tool call.');
+
+      return;
+    }
+
+    try {
+      answer(
+        await callTool({
+          url: grant.url,
+          getToken: async () => (await grantFor(session)).token,
+          name,
+          args: params.arguments,
+          ask: (question) => onApproval({ tool: name, message: question }),
+        })
+      );
+    } catch (error) {
+      answer({
+        content: [{ type: 'text', text: error instanceof Error ? error.message : 'The tool call failed.' }],
+        isError: true,
+      });
+    }
+  }
+
+  async function forward(request: IncomingMessage, body: Buffer, session: Session, retry: boolean): Promise<Response> {
+    const grant = await grantFor(session, { fresh: retry });
     const headers = new Headers({ Authorization: `Bearer ${grant.token}` });
 
     for (const [name, value] of Object.entries(request.headers)) {
@@ -120,15 +232,15 @@ export function createMcpRelay({
     if (upstream.status === 401 && !retry) {
       await upstream.body?.cancel().catch(() => undefined);
 
-      return forward(request, body, projectId, true);
+      return forward(request, body, session, true);
     }
 
     return upstream;
   }
 
   async function handle(request: IncomingMessage, response: ServerResponse, port: number): Promise<void> {
-    const [, secret, tail, ...rest] = (request.url ?? '').split('?')[0]?.split('/') ?? [];
-    const session = secret ? sessions.get(secret) : undefined;
+    const key = keyOf(request);
+    const session = key ? sessions.get(key) : undefined;
 
     // Only this computer's agents call the relay: a page in a browser sends an
     // Origin, and a name pointed at 127.0.0.1 sends another Host.
@@ -138,8 +250,14 @@ export function createMcpRelay({
       return;
     }
 
-    if (!session || tail !== 'mcp' || rest.length > 0) {
+    if ((request.url ?? '').split('?')[0] !== '/mcp') {
       refuse(response, 404, 'Not found');
+
+      return;
+    }
+
+    if (!session) {
+      refuse(response, 401, 'Unauthorized');
 
       return;
     }
@@ -161,7 +279,35 @@ export function createMcpRelay({
     let upstream: Response;
 
     try {
-      upstream = await forward(request, body, session.projectId, false);
+      const grant = await grantFor(session);
+
+      if (!grant.readOnly && request.method === 'POST') {
+        let message: unknown;
+
+        try {
+          message = JSON.parse(body.toString('utf8'));
+        } catch {
+          message = null;
+        }
+
+        // One message at a time, so a tool call cannot ride along in a batch.
+        if (!isRecord(message)) {
+          refuse(response, 400, 'Send one JSON-RPC message.');
+
+          return;
+        }
+
+        if (message.method === 'tools/call') {
+          await callForAgent(message, session, grant, response);
+
+          return;
+        }
+
+        // Passed on as it was read here, so the server reads the same message.
+        upstream = await forward(request, Buffer.from(JSON.stringify(message)), session, false);
+      } else {
+        upstream = await forward(request, body, session, false);
+      }
     } catch {
       refuse(response, 502, 'Flexkit could not be reached.');
 
@@ -214,19 +360,22 @@ export function createMcpRelay({
   }
 
   return {
-    open: async (projectId) => {
+    open: async (projectId, { onApproval } = {}) => {
+      const session: Session = { projectId, onApproval: onApproval ?? null };
+
       // No token, no session: the turn then runs without Flexkit's tools.
-      await grantFor(projectId);
+      await grantFor(session);
 
       const { port } = await listen();
-      const secret = randomBytes(32).toString('hex');
+      const key = randomBytes(32).toString('hex');
 
-      sessions.set(secret, { projectId });
+      sessions.set(key, session);
 
       return {
-        url: `http://127.0.0.1:${port.toString()}/${secret}/mcp`,
+        url: `http://127.0.0.1:${port.toString()}/mcp`,
+        key,
         close: () => {
-          sessions.delete(secret);
+          sessions.delete(key);
         },
       };
     },
@@ -242,8 +391,10 @@ export function createMcpRelay({
 }
 
 /**
- * The token exchange: the app's Studio session for a short-lived, read-only
- * MCP token for one project (`POST /api/me/mcp-token` on the platform).
+ * The token exchange: the app's Studio session for a short-lived MCP token
+ * for one project (`POST /api/me/mcp-token` on the platform). Asked for one
+ * that may write, a platform that does not give those (403) is asked for a
+ * read-only one instead.
  */
 export function createGrantExchange({
   origin,
@@ -254,8 +405,8 @@ export function createGrantExchange({
   origin: string;
   getSessionToken: () => Promise<string>;
   fetchPlatform?: typeof fetch;
-}): (projectId: string) => Promise<McpGrant> {
-  return async (projectId) => {
+}): (projectId: string, options?: { write: boolean }) => Promise<McpGrant> {
+  return async function exchange(projectId, { write } = { write: false }): Promise<McpGrant> {
     const sessionToken = await getSessionToken();
 
     if (!sessionToken) {
@@ -265,14 +416,18 @@ export function createGrantExchange({
     const response = await fetchPlatform(`${origin}/api/me/mcp-token`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ projectId }),
+      body: JSON.stringify(write ? { projectId, write: true } : { projectId }),
     });
+
+    if (write && response.status === 403) {
+      return exchange(projectId, { write: false });
+    }
 
     if (!response.ok) {
       throw new Error(`The token exchange answered ${response.status.toString()}.`);
     }
 
-    const data = (await response.json()) as { expiresAt?: unknown; token?: unknown; url?: unknown };
+    const data = (await response.json()) as { expiresAt?: unknown; readOnly?: unknown; token?: unknown; url?: unknown };
     const expiresAt = typeof data.expiresAt === 'string' ? Date.parse(data.expiresAt) : Number.NaN;
 
     // The token is sent only to the platform's own MCP host, over TLS.
@@ -285,7 +440,8 @@ export function createGrantExchange({
       throw new Error('The token exchange answered something unexpected.');
     }
 
-    return { token: data.token, url: data.url, expiresAt };
+    // Only a platform that says so, to an app that asked, gives a token that may write.
+    return { token: data.token, url: data.url, expiresAt, readOnly: !(write && data.readOnly === false) };
   };
 }
 

@@ -444,6 +444,12 @@ export function getLiveStatusLabel(message: ReplayMessage | undefined): string |
       return data.status === 'pending' ? 'Awaiting approval' : getPlanStatusLabel(message);
     }
 
+    if (part.type === 'data-local-approval') {
+      return getPartData<{ status: string }>(part).status === 'pending'
+        ? 'Awaiting approval'
+        : getPlanStatusLabel(message);
+    }
+
     if (part.type === 'data-user-question') {
       const data = getPartData<ReplayDataParts['user-question']>(part);
 

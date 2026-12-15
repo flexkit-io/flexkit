@@ -434,6 +434,7 @@ echo '{"type":"turn.completed","usage":{}}'
 
         return Promise.resolve({
           url: `http://relay/${projectId}`,
+          key: 'k'.repeat(64),
           close: () => void sessions.push(`close:${projectId}`),
         });
       },
@@ -523,4 +524,116 @@ LINES
     ]);
     assert.equal(reply?.textContent, 'Shoes lead.');
   });
+});
+
+/** The id of the first question in a turn's stream, read while the turn is still running. */
+async function firstApprovalId(chats: LocalAgentChats, chatId: string, runId: string): Promise<string> {
+  const reader = chats.stream(chatId, runId, 0)?.body?.getReader();
+  let text = '';
+
+  assert.ok(reader);
+
+  for (;;) {
+    const { done, value } = await reader.read();
+
+    text += new TextDecoder().decode(value);
+
+    const line = text.split('\n').find((item) => item.includes('data-local-approval'));
+
+    if (line) {
+      await reader.cancel();
+
+      return (JSON.parse(line) as { chunk: { id: string } }).chunk.id;
+    }
+
+    assert.ok(!done, 'the turn ended without asking');
+  }
+}
+
+test('a change the agent asks for waits in the chat for the person, and ends with the turn', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'flexkit-local-chats-'));
+  const program = join(dir, 'codex');
+  let ask: ((request: { tool: string; message: string }) => Promise<string>) | undefined;
+
+  // Long enough for two questions to be asked and one answered; the other is left open.
+  await writeFile(
+    program,
+    [
+      '#!/bin/sh',
+      'cat > /dev/null',
+      `echo "$FLEXKIT_RELAY_KEY $MCP_TOOL_TIMEOUT" > "${dir}/env"`,
+      `echo '{"type":"thread.started","thread_id":"t"}'`,
+      'sleep 1',
+      `echo '{"type":"turn.completed","usage":{}}'`,
+      '',
+    ].join('\n')
+  );
+  await chmod(program, 0o755);
+
+  const chats = createLocalAgentChats({
+    dir: join(dir, 'chats'),
+    workspaceDir: (projectId) => join(dir, 'workspaces', projectId),
+    launch: () => Promise.resolve({ definition: LOCAL_AGENTS[1]!, path: program, searchPath: '/usr/bin:/bin' }),
+    drivers: { codex: codexDriver },
+    relay: {
+      open: (_projectId, options) => {
+        ask = options?.onApproval;
+
+        return Promise.resolve({ url: 'http://relay/mcp', key: 'the-key', close: () => undefined });
+      },
+    },
+    env: { PATH: '/usr/bin:/bin' },
+  });
+
+  try {
+    const { chat, turn } = await chats.start('proj1', {
+      content: 'add a chair',
+      modelId: `${LOCAL_MODEL_PREFIX}codex`,
+    });
+
+    assert.ok(ask);
+
+    const first = ask({ tool: 'create_records', message: 'Allow in Flexkit "Shop": create 1 product?' });
+    const second = ask({ tool: 'create_records', message: 'And another?' });
+
+    assert.equal(await chats.decide('proj1', chat.id, 'local-approval-unknown', 'approve'), null);
+    await assert.rejects(chats.decide('proj1', chat.id, 'x', 'maybe'), /Approve or decline/);
+
+    // The page reads the question from the stream and sends the answer back by its id.
+    const id = await firstApprovalId(chats, chat.id, turn.workflowRunId);
+
+    assert.deepEqual(await chats.decide('proj1', chat.id, id, 'approve'), { approval: { id, status: 'approved' } });
+    assert.equal(await first, 'accept');
+    // Nobody answered the other before the turn ended.
+    assert.equal(await second, 'cancel');
+
+    const frames = await readStream(chats.stream(chat.id, turn.workflowRunId, 0));
+    const questions = frames.filter((frame) => frame.chunk.type === 'data-local-approval');
+
+    assert.deepEqual(questions[0]?.chunk.data, {
+      approvalId: id,
+      chatId: chat.id,
+      tool: 'create_records',
+      message: 'Allow in Flexkit "Shop": create 1 product?',
+      status: 'pending',
+    });
+    assert.deepEqual(
+      questions.map((frame) => (frame.chunk.data as { status: string }).status),
+      ['pending', 'pending', 'approved', 'cancelled']
+    );
+
+    const reply = (await chats.detail('proj1', chat.id))?.messages.at(-1);
+
+    assert.deepEqual(
+      reply?.parts?.map((part) => ('data' in part ? (part.data as { status?: string }).status : null)),
+      ['approved', 'cancelled']
+    );
+    // Answered already: there is nothing left to decide.
+    assert.equal(await chats.decide('proj1', chat.id, id, 'approve'), null);
+    // The key reached the program in its environment, with the time it may wait for an answer.
+    assert.equal((await readFile(join(dir, 'env'), 'utf8')).trim(), 'the-key 660000');
+  } finally {
+    chats.shutdown();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
