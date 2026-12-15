@@ -11,6 +11,7 @@ import { claudeCodeDriver } from './local-agents/claude-code.ts';
 import { codexDriver } from './local-agents/codex.ts';
 import { defaultDetectDeps } from './local-agents/detect.ts';
 import { isLocalAgentsEnabled } from './local-agents/flag.ts';
+import { createGrantExchange, createMcpRelay } from './local-agents/relay.ts';
 import { createLocalAgentHandler, matchLocalAgentPath, withLocalAgentRoutes } from './local-agents/routes.ts';
 import type { LocalAgentHandler } from './local-agents/routes.ts';
 import { createLocalAgentService } from './local-agents/service.ts';
@@ -69,17 +70,28 @@ function createLocalAgents(): { handle: LocalAgentHandler; shutdown: () => void 
       return canceled ? null : (filePaths[0] ?? null);
     },
   });
+  // The agent reaches Flexkit's tools through a relay that holds the app's own short-lived token.
+  const relay = createMcpRelay({
+    getGrant: createGrantExchange({
+      origin: `https://${__FLEXKIT_DOMAIN__ || 'flexkit.io'}`,
+      getSessionToken: async () => sessionStore.get(),
+    }),
+  });
   const chats = createLocalAgentChats({
     dir: join(root, 'chats'),
     workspaceDir: (projectId) => join(root, 'workspaces', projectId),
     launch: agents.launch,
     drivers: { 'claude-code': claudeCodeDriver, codex: codexDriver },
+    relay,
     env: process.env,
   });
 
   return {
     handle: createLocalAgentHandler({ protocol: LOCAL_AGENTS_PROTOCOL, agents, chats }),
-    shutdown: chats.shutdown,
+    shutdown: () => {
+      chats.shutdown();
+      relay.shutdown();
+    },
   };
 }
 

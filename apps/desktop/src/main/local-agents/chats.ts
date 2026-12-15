@@ -13,6 +13,9 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { agentEnv } from './driver.ts';
 import type { AgentDriver, ChatChunk, RunningTurn } from './driver.ts';
+import type { McpRelay } from './relay.ts';
+import { splitRichOutput } from './rich-output.ts';
+import type { SpecPart } from './rich-output.ts';
 import { LocalAgentRefusal } from './service.ts';
 import type { LocalAgentLaunch } from './service.ts';
 
@@ -23,10 +26,21 @@ const CHAT_ID = /^local-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const PROMPT_LIMIT = 200_000;
 const TITLE_LIMIT = 60;
 
-export interface ChatPart {
-  type: 'text' | 'reasoning';
-  text: string;
+/** A stored part of a reply: text, reasoning, one tool call as the chat shows it, or a piece of a chart or table (both `data-*` parts). */
+export type ChatPart = { type: 'text' | 'reasoning'; text: string } | ToolPart | SpecPart;
+
+/** A tool call in the shape the Studio already renders for the cloud agent (`@flexkit/agent-protocol` data parts). */
+interface ToolPart {
+  type: `data-${string}`;
+  id: string;
+  data: { [key: string]: unknown; status: string; error?: { message: string } };
 }
+
+/** A chunk of the stream as the Studio reads it. */
+type StreamChunk =
+  | Exclude<ChatChunk, { type: 'tool-call' | 'tool-result' }>
+  | ToolPart
+  | { type: 'finish'; messageMetadata: { flexkitTerminal: true } };
 
 export interface ChatMessage {
   createdAt: string;
@@ -85,7 +99,7 @@ interface StoredChat {
 /** One line of a turn's stream, as the Studio's reader expects it. */
 interface Frame {
   index: number;
-  chunk: ChatChunk | { type: 'finish'; messageMetadata: { flexkitTerminal: true } };
+  chunk: StreamChunk;
 }
 
 interface Run {
@@ -115,9 +129,59 @@ export interface LocalAgentChats {
   shutdown: () => void;
 }
 
-function applyChunk(parts: ChatPart[], open: Map<string, ChatPart>, chunk: ChatChunk): void {
+/**
+ * How a call to one of Flexkit's tools is shown while it runs. The tools the
+ * chat already has a line for use it; any other is shown by its name. Loading
+ * the chart format is the agent getting ready, not work on the project: it has
+ * no line, as when the cloud agent loads the same instructions.
+ */
+function toolPart(id: string, name: string, input: unknown): ToolPart | null {
+  const args = typeof input === 'object' && input !== null ? (input as { [key: string]: unknown }) : {};
+  const text = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
+
+  switch (name) {
+    case 'load_rich_output':
+      return null;
+    case 'search_schema':
+      return { type: 'data-search-schema', id, data: { query: text(args.query), status: 'loading' } };
+    case 'execute_graphql_query':
+      return { type: 'data-execute-graphql', id, data: { operationType: 'query', status: 'loading' } };
+    case 'validate_graphql':
+      return { type: 'data-validate-graphql', id, data: { status: 'loading' } };
+    case 'load_skill':
+      return {
+        type: 'data-load-skill',
+        id,
+        data: { skillName: text(args.name) ?? text(args.skillName), status: 'loading' },
+      };
+    default:
+      return { type: 'data-plugin-call', id, data: { pluginId: 'flexkit', tool: name, status: 'loading' } };
+  }
+}
+
+/** The same part once its call has ended. */
+function finishedToolPart(part: ToolPart, error: string | null): ToolPart {
+  const done = part.type === 'data-validate-graphql' ? 'valid' : 'done';
+
+  return {
+    ...part,
+    data: {
+      ...part.data,
+      status: error === null ? done : 'error',
+      ...(error === null ? {} : { error: { message: error } }),
+    },
+  };
+}
+
+type TextPart = Extract<ChatPart, { text: string }>;
+
+function applyChunk(
+  parts: ChatPart[],
+  open: Map<string, TextPart>,
+  chunk: Exclude<ChatChunk, { type: 'tool-call' | 'tool-result' }>
+): void {
   if (chunk.type === 'text-start' || chunk.type === 'reasoning-start') {
-    const part: ChatPart = { type: chunk.type === 'text-start' ? 'text' : 'reasoning', text: '' };
+    const part: TextPart = { type: chunk.type === 'text-start' ? 'text' : 'reasoning', text: '' };
 
     parts.push(part);
     open.set(chunk.id, part);
@@ -134,7 +198,7 @@ function applyChunk(parts: ChatPart[], open: Map<string, ChatPart>, chunk: ChatC
 
 function textOf(parts: ChatPart[]): string {
   return parts
-    .filter((part) => part.type === 'text')
+    .filter((part): part is TextPart => part.type === 'text')
     .map((part) => part.text)
     .join('\n\n');
 }
@@ -150,6 +214,7 @@ export function createLocalAgentChats({
   workspaceDir,
   launch,
   drivers,
+  relay,
   env,
   now = () => new Date(),
 }: {
@@ -159,6 +224,8 @@ export function createLocalAgentChats({
   workspaceDir: (projectId: string) => string;
   launch: (agentId: string) => Promise<LocalAgentLaunch>;
   drivers: { [agentId: string]: AgentDriver | undefined };
+  /** Gives the agent a way to Flexkit's tools for one turn. Without it, or when it fails, turns run without tools. */
+  relay?: Pick<McpRelay, 'open'>;
   env: NodeJS.ProcessEnv;
   now?: () => Date;
 }): LocalAgentChats {
@@ -279,7 +346,10 @@ export function createLocalAgentChats({
     stored.chat.updatedAt = at;
     await save(projectId, stored);
 
-    const open = new Map<string, ChatPart>();
+    const open = new Map<string, TextPart>();
+    const tools = new Map<string, ToolPart>();
+    // No way to Flexkit (signed out, or the platform has the feature off) is not a reason to refuse the turn.
+    const mcp = (await relay?.open(projectId).catch(() => null)) ?? null;
 
     function push(chunk: Frame['chunk']): void {
       run.frames.push({ index: run.frames.length, chunk });
@@ -296,17 +366,48 @@ export function createLocalAgentChats({
       env: agentEnv(env, target.searchPath),
       sessionId: stored.sessionId,
       prompt: content,
+      mcpUrl: mcp?.url ?? null,
       onChunk: (chunk) => {
-        applyChunk(run.parts, open, chunk);
-        push(chunk);
+        if (chunk.type === 'tool-call') {
+          const part = toolPart(chunk.id, chunk.name, chunk.input);
+
+          if (part) {
+            tools.set(chunk.id, part);
+            run.parts.push(part);
+            push(part);
+          }
+        } else if (chunk.type === 'tool-result') {
+          const started = tools.get(chunk.id);
+
+          if (started) {
+            const part = finishedToolPart(started, chunk.error);
+
+            tools.delete(chunk.id);
+            run.parts[run.parts.indexOf(started)] = part;
+            // The same id replaces the running line in the page.
+            push(part);
+          }
+        } else {
+          applyChunk(run.parts, open, chunk);
+          push(chunk);
+        }
       },
     });
     run.saved = run.turn.done.then(async (outcome) => {
       const finishedAt = now().toISOString();
-      const parts = run.parts.filter((part) => part.text);
+      mcp?.close();
 
-      assistantMessage.parts = parts;
-      assistantMessage.textContent = textOf(parts);
+      // A call cut short by a stop has no result; it is not left spinning.
+      for (const started of tools.values()) {
+        run.parts[run.parts.indexOf(started)] = finishedToolPart(started, null);
+      }
+
+      // Charts and tables are saved the way the page drew them while the reply streamed.
+      const parts = run.parts.flatMap((part) => (part.type === 'text' ? splitRichOutput(part.text) : [part]));
+      const kept = parts.filter((part) => !('text' in part) || part.text);
+
+      assistantMessage.parts = kept;
+      assistantMessage.textContent = textOf(kept);
       // A stopped reply is kept as far as it got, like any finished one.
       assistantMessage.status = outcome.status === 'failed' ? 'failed' : 'complete';
       assistantMessage.error = outcome.error;

@@ -10,10 +10,20 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
-/** A chunk of the chat stream (the AI SDK's `UIMessageChunk`), as far as local agents produce them. */
+/**
+ * What a turn reports as it runs. Text and reasoning are chunks of the chat
+ * stream as they are (the AI SDK's `UIMessageChunk`); a tool call and its
+ * result are turned into the chat's own tool parts by the chat store.
+ */
 export type ChatChunk =
   | { type: 'text-start' | 'text-end' | 'reasoning-start' | 'reasoning-end'; id: string }
-  | { type: 'text-delta' | 'reasoning-delta'; id: string; delta: string };
+  | { type: 'text-delta' | 'reasoning-delta'; id: string; delta: string }
+  /** The agent called one of Flexkit's tools. `name` is the tool's own name, without the agent's prefix. */
+  | { type: 'tool-call'; id: string; name: string; input: unknown }
+  | { type: 'tool-result'; id: string; error: string | null };
+
+/** The name the Flexkit MCP server has in an agent's configuration. */
+export const MCP_SERVER_NAME = 'flexkit';
 
 export interface TurnOutcome {
   status: 'complete' | 'failed' | 'interrupted';
@@ -32,6 +42,8 @@ export interface TurnInput {
   /** The session to continue; null for the conversation's first turn. */
   sessionId: string | null;
   prompt: string;
+  /** The relay URL through which the agent reaches Flexkit's tools; null to run without them. */
+  mcpUrl: string | null;
   onChunk: (chunk: ChatChunk) => void;
 }
 

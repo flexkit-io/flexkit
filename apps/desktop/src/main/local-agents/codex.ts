@@ -10,7 +10,7 @@
  * arrives in pieces the size of a message rather than word by word.
  */
 
-import { runTurnProcess } from './driver.ts';
+import { MCP_SERVER_NAME, runTurnProcess } from './driver.ts';
 import type { AgentDriver, ChatChunk, TurnTranslator } from './driver.ts';
 
 /**
@@ -45,7 +45,13 @@ const DISABLED_FEATURES = [
  * rules out; sign-in still comes from their own Codex home. The sandbox is
  * read-only as a second guard behind the tools being off.
  */
-export function codexArgs({ sessionId }: { sessionId: string | null }): string[] {
+export function codexArgs({
+  sessionId,
+  mcpUrl = null,
+}: {
+  sessionId: string | null;
+  mcpUrl?: string | null;
+}): string[] {
   return [
     'exec',
     ...(sessionId === null ? [] : ['resume']),
@@ -55,6 +61,8 @@ export function codexArgs({ sessionId }: { sessionId: string | null }): string[]
     '--skip-git-repo-check',
     '-c',
     'sandbox_mode="read-only"',
+    // The value is TOML: a JSON string is one.
+    ...(mcpUrl === null ? [] : ['-c', `mcp_servers.${MCP_SERVER_NAME}.url=${JSON.stringify(mcpUrl)}`]),
     ...DISABLED_FEATURES.flatMap((feature) => ['--disable', feature]),
     ...(sessionId === null ? [] : [sessionId]),
     '-',
@@ -83,6 +91,34 @@ export function createCodexTranslator(): TurnTranslator {
   let parts = 0;
   let error: string | null = null;
   let result: { status: 'complete' | 'failed'; error: string | null } | null = null;
+  /** Tool calls already reported as started. */
+  const calls = new Set<string>();
+
+  /** A call to one of Flexkit's tools, when it starts and when it ends. */
+  function toolCall(item: { [key: string]: unknown }, finished: boolean): ChatChunk[] {
+    if (typeof item.id !== 'string' || typeof item.tool !== 'string' || item.server !== MCP_SERVER_NAME) {
+      return [];
+    }
+
+    const chunks: ChatChunk[] = [];
+
+    if (!calls.has(item.id)) {
+      calls.add(item.id);
+      chunks.push({ type: 'tool-call', id: item.id, name: item.tool, input: item.arguments ?? {} });
+    }
+
+    if (finished) {
+      const failed = item.status === 'failed' || (item.error !== null && item.error !== undefined);
+
+      chunks.push({
+        type: 'tool-result',
+        id: item.id,
+        error: failed ? (messageOf(item.error) ?? 'The tool call failed.') : null,
+      });
+    }
+
+    return chunks;
+  }
 
   return {
     push: (line) => {
@@ -107,6 +143,12 @@ export function createCodexTranslator(): TurnTranslator {
       } else if (event.type === 'error') {
         // Codex also reports retries this way; only a failed turn makes it the outcome.
         error = messageOf(event.message) ?? error;
+      } else if (
+        (event.type === 'item.started' || event.type === 'item.completed') &&
+        isRecord(event.item) &&
+        event.item.type === 'mcp_tool_call'
+      ) {
+        return toolCall(event.item, event.type === 'item.completed');
       } else if (event.type === 'item.completed' && isRecord(event.item) && typeof event.item.text === 'string') {
         const kind =
           event.item.type === 'agent_message' ? 'text' : event.item.type === 'reasoning' ? 'reasoning' : null;

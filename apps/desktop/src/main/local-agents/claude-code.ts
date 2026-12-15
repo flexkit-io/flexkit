@@ -8,7 +8,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { runTurnProcess } from './driver.ts';
+import { MCP_SERVER_NAME, runTurnProcess } from './driver.ts';
 import type { AgentDriver, ChatChunk, TurnTranslator } from './driver.ts';
 
 /**
@@ -21,20 +21,60 @@ import type { AgentDriver, ChatChunk, TurnTranslator } from './driver.ts';
  * `--bare` is deliberately not used: it ignores the person's subscription
  * sign-in.
  */
-export function claudeCodeArgs({ sessionId, resume }: { sessionId: string; resume: boolean }): string[] {
+export function claudeCodeArgs({
+  sessionId,
+  resume,
+  mcpUrl = null,
+}: {
+  sessionId: string;
+  resume: boolean;
+  mcpUrl?: string | null;
+}): string[] {
   return [
     '-p',
     '--output-format',
     'stream-json',
     '--verbose',
     '--include-partial-messages',
-    '--safe-mode',
     '--restricted',
     '--strict-mcp-config',
+    // `--safe-mode` turns off every MCP server, this one included, so with Flexkit's
+    // tools the turn relies on `--restricted` and the empty folder it runs in.
+    ...(mcpUrl === null
+      ? ['--safe-mode']
+      : [
+          '--mcp-config',
+          JSON.stringify({ mcpServers: { [MCP_SERVER_NAME]: { type: 'http', url: mcpUrl } } }),
+          // Flexkit's tools run without a prompt: the token behind the relay is read-only.
+          '--allowedTools',
+          `mcp__${MCP_SERVER_NAME}`,
+        ]),
     '--tools',
     '',
     ...(resume ? ['--resume', sessionId] : ['--session-id', sessionId]),
   ];
+}
+
+const TOOL_PREFIX = `mcp__${MCP_SERVER_NAME}__`;
+
+/** The text of a failed tool result, whichever of its two shapes it has. */
+function toolErrorText(content: unknown): string {
+  if (typeof content === 'string' && content.trim()) {
+    return content;
+  }
+
+  if (Array.isArray(content)) {
+    const text = content
+      .map((item) => (isRecord(item) && typeof item.text === 'string' ? item.text : ''))
+      .join(' ')
+      .trim();
+
+    if (text) {
+      return text;
+    }
+  }
+
+  return 'The tool call failed.';
 }
 
 function isRecord(value: unknown): value is { [key: string]: unknown } {
@@ -66,11 +106,14 @@ export function createClaudeCodeTranslator(sessionId: string): TurnTranslator {
   let result: { status: 'complete' | 'failed'; error: string | null } | null = null;
   /** Open blocks of the current message, by their index in it. */
   const open = new Map<number, { id: string; kind: 'text' | 'reasoning' }>();
+  /** Tool calls whose input is still arriving, by their block's index. */
+  const calls = new Map<number, { id: string; name: string; json: string }>();
 
   function closeAll(): ChatChunk[] {
     const chunks = [...open.values()].map(({ id, kind }): ChatChunk => ({ type: `${kind}-end`, id }));
 
     open.clear();
+    calls.clear();
 
     return chunks;
   }
@@ -91,8 +134,15 @@ export function createClaudeCodeTranslator(sessionId: string): TurnTranslator {
     }
 
     if (event.type === 'content_block_start' && isRecord(event.content_block)) {
-      const kind =
-        event.content_block.type === 'text' ? 'text' : event.content_block.type === 'thinking' ? 'reasoning' : null;
+      const { content_block: started } = event;
+
+      if (started.type === 'tool_use' && typeof started.id === 'string' && typeof started.name === 'string') {
+        calls.set(index, { id: started.id, name: started.name, json: '' });
+
+        return [];
+      }
+
+      const kind = started.type === 'text' ? 'text' : started.type === 'thinking' ? 'reasoning' : null;
 
       if (!kind) {
         return [];
@@ -103,6 +153,34 @@ export function createClaudeCodeTranslator(sessionId: string): TurnTranslator {
       open.set(index, block);
 
       return [{ type: `${kind}-start`, id: block.id }];
+    }
+
+    const call = calls.get(index);
+
+    if (call) {
+      if (
+        event.type === 'content_block_delta' &&
+        isRecord(event.delta) &&
+        typeof event.delta.partial_json === 'string'
+      ) {
+        call.json += event.delta.partial_json;
+      } else if (event.type === 'content_block_stop') {
+        calls.delete(index);
+
+        let input: unknown = {};
+
+        try {
+          input = call.json ? JSON.parse(call.json) : {};
+        } catch {
+          // The input is only shown, never run from here.
+        }
+
+        const name = call.name.startsWith(TOOL_PREFIX) ? call.name.slice(TOOL_PREFIX.length) : call.name;
+
+        return [{ type: 'tool-call', id: call.id, name, input }];
+      }
+
+      return [];
     }
 
     const block = open.get(index);
@@ -155,6 +233,26 @@ export function createClaudeCodeTranslator(sessionId: string): TurnTranslator {
         return closeAll();
       }
 
+      // A tool's result comes back as a message from the "user".
+      if (
+        event.type === 'user' &&
+        isRecord(event.message) &&
+        Array.isArray(event.message.content) &&
+        !event.parent_tool_use_id
+      ) {
+        return event.message.content.flatMap((item): ChatChunk[] =>
+          isRecord(item) && item.type === 'tool_result' && typeof item.tool_use_id === 'string'
+            ? [
+                {
+                  type: 'tool-result',
+                  id: item.tool_use_id,
+                  error: item.is_error === true ? toolErrorText(item.content) : null,
+                },
+              ]
+            : []
+        );
+      }
+
       // Events with a parent belong to a sub-agent's own conversation.
       if (event.type === 'stream_event' && isRecord(event.event) && !event.parent_tool_use_id) {
         return streamEvent(event.event);
@@ -175,7 +273,7 @@ export const claudeCodeDriver: AgentDriver = {
 
     return runTurnProcess({
       input,
-      args: claudeCodeArgs({ sessionId, resume: input.sessionId !== null }),
+      args: claudeCodeArgs({ sessionId, resume: input.sessionId !== null, mcpUrl: input.mcpUrl }),
       translator: createClaudeCodeTranslator(sessionId),
       name: 'Claude Code',
     });

@@ -399,3 +399,128 @@ echo '{"type":"turn.completed","usage":{}}'
     assert.match(second ?? '', /^exec resume --json .* thread-9 -$/);
   });
 });
+
+test("a turn gets a relay session for as long as it runs, and its tool calls become the chat's tool lines", async () => {
+  const script = `
+cat > /dev/null
+echo "$@" | grep -q 'http://relay/proj' && echo '{"type":"thread.started","thread_id":"t"}'
+echo '{"type":"item.started","item":{"id":"item_1","type":"mcp_tool_call","server":"flexkit","tool":"search_schema","arguments":{"query":"entities"}}}'
+echo '{"type":"item.completed","item":{"id":"item_1","type":"mcp_tool_call","server":"flexkit","tool":"search_schema","arguments":{"query":"entities"},"status":"completed","error":null}}'
+echo '{"type":"item.completed","item":{"id":"item_2","type":"mcp_tool_call","server":"flexkit","tool":"list_automations","arguments":{},"status":"failed","error":{"message":"No access"}}}'
+echo '{"type":"item.started","item":{"id":"item_4","type":"mcp_tool_call","server":"flexkit","tool":"load_rich_output","arguments":{}}}'
+echo '{"type":"item.completed","item":{"id":"item_4","type":"mcp_tool_call","server":"flexkit","tool":"load_rich_output","arguments":{},"status":"completed","error":null}}'
+echo '{"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":"Done"}}'
+echo '{"type":"turn.completed","usage":{}}'
+`;
+  const dir = await mkdtemp(join(tmpdir(), 'flexkit-local-chats-'));
+  const program = join(dir, 'codex');
+  const sessions: string[] = [];
+
+  await writeFile(program, `#!/bin/sh\n${script}\n`);
+  await chmod(program, 0o755);
+
+  const chats = createLocalAgentChats({
+    dir: join(dir, 'chats'),
+    workspaceDir: (projectId) => join(dir, 'workspaces', projectId),
+    launch: () => Promise.resolve({ definition: LOCAL_AGENTS[1]!, path: program, searchPath: '/usr/bin:/bin' }),
+    drivers: { codex: codexDriver },
+    relay: {
+      open: (projectId) => {
+        if (projectId === 'offline') {
+          return Promise.reject(new Error('Not signed in to Flexkit.'));
+        }
+
+        sessions.push(`open:${projectId}`);
+
+        return Promise.resolve({
+          url: `http://relay/${projectId}`,
+          close: () => void sessions.push(`close:${projectId}`),
+        });
+      },
+    },
+    env: { PATH: '/usr/bin:/bin' },
+  });
+
+  try {
+    const { chat, turn } = await chats.start('proj1', { content: 'hi', modelId: `${LOCAL_MODEL_PREFIX}codex` });
+    const frames = await readStream(chats.stream(chat.id, turn.workflowRunId, 0));
+
+    // Loading the chart format (item_4) has no line.
+    assert.deepEqual(
+      frames.map((frame) => [
+        frame.chunk.type,
+        frame.chunk.id,
+        (frame.chunk.data as { status?: string } | undefined)?.status,
+      ]),
+      [
+        ['data-search-schema', 'item_1', 'loading'],
+        ['data-search-schema', 'item_1', 'done'],
+        ['data-plugin-call', 'item_2', 'loading'],
+        ['data-plugin-call', 'item_2', 'error'],
+        ['text-start', 'text-1', undefined],
+        ['text-delta', 'text-1', undefined],
+        ['text-end', 'text-1', undefined],
+        ['finish', undefined, undefined],
+      ]
+    );
+    assert.deepEqual(frames[0]?.chunk.data, { query: 'entities', status: 'loading' });
+    assert.deepEqual(sessions, ['open:proj1', 'close:proj1']);
+
+    const reply = (await chats.detail('proj1', chat.id))?.messages[1];
+
+    assert.deepEqual(reply?.parts, [
+      { type: 'data-search-schema', id: 'item_1', data: { query: 'entities', status: 'done' } },
+      {
+        type: 'data-plugin-call',
+        id: 'item_2',
+        data: { pluginId: 'flexkit', tool: 'list_automations', status: 'error', error: { message: 'No access' } },
+      },
+      { type: 'text', text: 'Done' },
+    ]);
+    assert.equal(reply?.textContent, 'Done');
+    // The session id shows the relay URL reached the program.
+    assert.equal((await chats.send('proj1', chat.id, { content: 'again' })) !== null, true);
+
+    // Without a way to Flexkit the turn still runs, with no tools.
+    const offline = await chats.start('offline', { content: 'hi', modelId: `${LOCAL_MODEL_PREFIX}codex` });
+
+    await readStream(chats.stream(offline.chat.id, offline.turn.workflowRunId, 0));
+    assert.equal((await chats.detail('offline', offline.chat.id))?.messages[1]?.status, 'complete');
+  } finally {
+    chats.shutdown();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a chart in a reply is saved as chart parts, so the chat shows it again when reopened', async () => {
+  const root = { op: 'add', path: '/root', value: 'chart' };
+  const chart = { op: 'add', path: '/elements/chart', value: { type: 'BarChart', props: {}, children: [] } };
+  const text = `Shoes lead.\n\n\`\`\`spec\n${JSON.stringify(root)}\n${JSON.stringify(chart)}\n\`\`\`\n`;
+  const line = (event: object): string => JSON.stringify({ type: 'stream_event', event });
+  const script = `cat > /dev/null
+cat <<'LINES'
+${line({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })}
+${line({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } })}
+${line({ type: 'content_block_stop', index: 0 })}
+${JSON.stringify({ type: 'result', subtype: 'success', is_error: false })}
+LINES
+`;
+
+  await withChats(script, async ({ chats }) => {
+    const { chat, turn } = await chats.start('project1', { content: 'chart please', modelId: MODEL });
+    const frames = await readStream(chats.stream(chat.id, turn.workflowRunId, 0));
+
+    // The stream carries the reply as written; the page turns the lines into the chart as they arrive.
+    assert.equal(frames.find((frame) => frame.chunk.type === 'text-delta')?.chunk.delta, text);
+
+    const detail = await chats.detail('project1', chat.id);
+    const reply = detail?.messages.at(-1);
+
+    assert.deepEqual(reply?.parts, [
+      { type: 'text', text: 'Shoes lead.' },
+      { type: 'data-spec', data: { type: 'patch', patch: root } },
+      { type: 'data-spec', data: { type: 'patch', patch: chart } },
+    ]);
+    assert.equal(reply?.textContent, 'Shoes lead.');
+  });
+});
