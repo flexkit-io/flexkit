@@ -183,12 +183,13 @@ function FolderSection({ projectId }: { projectId: string }): JSX.Element {
   const { data, mutate } = useSWR<LocalAgentFoldersResponse>(localAgentPaths(projectId).folders(), fetcher);
   const [busy, setBusy] = useState(false);
   const folders = data?.folders ?? [];
+  const switchId = useId();
 
   function handleChange(change: Parameters<typeof changeLocalAgentFolders>[1]): void {
     setBusy(true);
 
     void changeLocalAgentFolders(projectId, change)
-      .then((next) => mutate({ folders: next }, { revalidate: false }))
+      .then((next) => mutate(next, { revalidate: false }))
       .catch((changeError: unknown) => {
         toast.error(getErrorMessage(changeError));
       })
@@ -243,6 +244,28 @@ function FolderSection({ projectId }: { projectId: string }): JSX.Element {
         In chats in this project, an agent can read the files in these folders and cannot change them. What it reads is
         sent to the agent&apos;s provider. Codex can also read system and temporary files outside them.
       </p>
+      {data && data.actions !== undefined ? (
+        <div className="fk:flex fk:items-center fk:gap-3 fk:rounded-md fk:border fk:px-4 fk:py-3 fk:corner-squircle">
+          <div className="fk:min-w-0 fk:flex-1 fk:space-y-0.5">
+            <label className="fk:text-sm fk:font-medium" htmlFor={switchId}>
+              Let agents ask to change files and run commands
+            </label>
+            <p className="fk:text-xs fk:text-muted-foreground">
+              Each time, the chat shows the exact command or the file and its new contents, and nothing happens until
+              you approve. An approved command runs on this computer as you, with no limits. Files can only be written
+              in the folders above.
+            </p>
+          </div>
+          <Switch
+            checked={data.actions}
+            disabled={busy}
+            id={switchId}
+            onCheckedChange={(enabled) => {
+              handleChange({ action: 'set-actions', enabled });
+            }}
+          />
+        </div>
+      ) : null}
     </section>
   );
 }

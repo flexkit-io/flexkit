@@ -8,8 +8,9 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { foldersNote, MCP_SERVER_NAME, RELAY_KEY_ENV, runTurnProcess, shownPath } from './driver.ts';
+import { computerNote, MCP_SERVER_NAME, RELAY_KEY_ENV, runTurnProcess, shownPath } from './driver.ts';
 import type { AgentDriver, ChatChunk, McpAccess, TurnTranslator } from './driver.ts';
+import { LOCAL_SERVER_NAME, PERMISSION_TOOL } from './local-actions.ts';
 
 /**
  * The arguments of a turn.
@@ -29,6 +30,14 @@ import type { AgentDriver, ChatChunk, McpAccess, TurnTranslator } from './driver
  * the turn runs in and the picked one (checked on 2.1.345: a path outside,
  * through `..` or through a link is refused), and a CLAUDE.md in the picked
  * folder is not loaded.
+ * When the person lets agents change files and run commands, the turn also
+ * gets `Write`, `Edit` and `Bash`, and Claude Code's question before each use
+ * goes to a tool on the relay (`--permission-prompt-tool`), which shows it in
+ * the chat. The `ask` rule is there because Claude Code runs commands it
+ * takes for read-only without asking (checked on 2.1.345: `cat` of a file in
+ * a working folder ran unasked); with it every command asks. `--restricted`
+ * still refuses a file outside the shared folders before anyone is asked.
+ *
  * `--bare` is deliberately not used: it ignores the person's subscription
  * sign-in.
  */
@@ -43,6 +52,22 @@ export function claudeCodeArgs({
   mcp?: McpAccess | null;
   folders?: string[];
 }): string[] {
+  const actionsUrl = mcp?.actionsUrl ?? null;
+  const note = computerNote(
+    folders,
+    actionsUrl === null
+      ? null
+      : // Without the second sentence Claude Code lists a folder with `ls`, and the person is asked about a
+        // command for something the reading tools do unasked.
+        'You can also change files in the shared folders and run commands, with your own tools for that. To list, search or read files, always use your Read, Glob and Grep tools, which need no approval; never run a command such as ls, cat, find or grep for that.'
+  );
+  // Claude Code fills in the key from its environment, so it is not among the arguments.
+  const server = (url: string): object => ({
+    type: 'http',
+    url,
+    headers: { Authorization: `Bearer \${${RELAY_KEY_ENV}}` },
+  });
+
   return [
     '-p',
     '--output-format',
@@ -57,14 +82,10 @@ export function claudeCodeArgs({
       ? ['--safe-mode']
       : [
           '--mcp-config',
-          // Claude Code fills in the key from its environment, so it is not among the arguments.
           JSON.stringify({
             mcpServers: {
-              [MCP_SERVER_NAME]: {
-                type: 'http',
-                url: mcp.url,
-                headers: { Authorization: `Bearer \${${RELAY_KEY_ENV}}` },
-              },
+              [MCP_SERVER_NAME]: server(mcp.url),
+              ...(actionsUrl === null ? {} : { [LOCAL_SERVER_NAME]: server(actionsUrl) }),
             },
           }),
         ]),
@@ -73,17 +94,30 @@ export function claudeCodeArgs({
     '--allowedTools',
     ...(mcp === null ? [] : [`mcp__${MCP_SERVER_NAME}`]),
     ...WEB_TOOLS,
-    '--permission-prompts',
-    'none',
+    ...(actionsUrl === null
+      ? ['--permission-prompts', 'none']
+      : [
+          '--permission-prompts',
+          'host',
+          '--permission-prompt-tool',
+          `mcp__${LOCAL_SERVER_NAME}__${PERMISSION_TOOL}`,
+          '--settings',
+          JSON.stringify({ permissions: { ask: ['Bash'] } }),
+        ]),
     '--tools',
-    [...(folders.length === 0 ? [] : READING_TOOLS), ...WEB_TOOLS].join(','),
-    ...(folders.length === 0 ? [] : ['--add-dir', ...folders, '--append-system-prompt', foldersNote(folders)]),
+    [...(folders.length === 0 ? [] : READING_TOOLS), ...WEB_TOOLS, ...(actionsUrl === null ? [] : ACTION_TOOLS)].join(
+      ','
+    ),
+    ...(folders.length === 0 ? [] : ['--add-dir', ...folders]),
+    ...(note === null ? [] : ['--append-system-prompt', note]),
     ...(resume ? ['--resume', sessionId] : ['--session-id', sessionId]),
   ];
 }
 
 /** Claude Code's own tools that only read. */
 const READING_TOOLS = ['Read', 'Glob', 'Grep'];
+/** Claude Code's own tools that change files or run commands. Each use is put to the person first. */
+const ACTION_TOOLS = ['Write', 'Edit', 'Bash'];
 /** Claude Code's own tools for the web. */
 const WEB_TOOLS = ['WebSearch', 'WebFetch'];
 
@@ -121,6 +155,14 @@ function activityLabel(name: string, input: unknown, folders: string[]): string 
 
   if (name === 'WebSearch') {
     return typeof args.query === 'string' && args.query ? `Searching the web for "${args.query}"` : 'Searching the web';
+  }
+
+  if (name === 'Bash') {
+    return typeof args.command === 'string' && args.command ? `Running ${args.command}` : 'Running a command';
+  }
+
+  if ((name === 'Write' || name === 'Edit') && path) {
+    return `Writing ${shownPath(folders, path)}`;
   }
 
   if (name === 'WebFetch') {
@@ -346,6 +388,7 @@ export function createClaudeCodeTranslator(sessionId: string, folders: string[] 
 }
 
 export const claudeCodeDriver: AgentDriver = {
+  actions: 'permission-prompt',
   start: (input) => {
     // Claude Code lets the caller name a new session.
     const sessionId = input.sessionId ?? randomUUID();

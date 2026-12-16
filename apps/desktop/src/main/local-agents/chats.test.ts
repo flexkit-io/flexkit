@@ -444,6 +444,7 @@ echo '{"type":"turn.completed","usage":{}}'
 
         return Promise.resolve({
           url: `http://relay/${projectId}`,
+          localUrl: null,
           key: 'k'.repeat(64),
           close: () => void sessions.push(`close:${projectId}`),
         });
@@ -589,7 +590,7 @@ test('a change the agent asks for waits in the chat for the person, and ends wit
       open: (_projectId, options) => {
         ask = options?.onApproval;
 
-        return Promise.resolve({ url: 'http://relay/mcp', key: 'the-key', close: () => undefined });
+        return Promise.resolve({ url: 'http://relay/mcp', localUrl: null, key: 'the-key', close: () => undefined });
       },
     },
     env: { PATH: '/usr/bin:/bin' },

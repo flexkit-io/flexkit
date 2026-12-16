@@ -18,6 +18,9 @@
  * answers must be the person, not the agent: so the agent's call waits here
  * while the question is shown in the chat, and the agent never gets to send
  * an answer of its own.
+ *
+ * A session can also carry a few tools the app serves itself, at `/local`
+ * under the same key: see `local-actions.ts`.
  */
 
 import { randomBytes } from 'node:crypto';
@@ -25,6 +28,7 @@ import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Readable } from 'node:stream';
+import type { LocalTools } from './local-actions.ts';
 
 /** What the token exchange answered. */
 export interface McpGrant {
@@ -64,6 +68,8 @@ export type ToolCaller = (call: {
 export interface McpRelaySession {
   /** The URL to give the agent. */
   url: string;
+  /** The URL of the tools the app serves itself; null when the session has none. */
+  localUrl: string | null;
   /** What the agent must send as its bearer token. */
   key: string;
   /** Ends the session; the key is refused from then on. */
@@ -80,7 +86,7 @@ export interface McpRelay {
    */
   open: (
     projectId: string,
-    options?: { onApproval?: (request: ApprovalRequest) => Promise<ApprovalAnswer> }
+    options?: { onApproval?: (request: ApprovalRequest) => Promise<ApprovalAnswer>; local?: LocalTools }
   ) => Promise<McpRelaySession>;
   shutdown: () => void;
 }
@@ -88,6 +94,7 @@ export interface McpRelay {
 interface Session {
   projectId: string;
   onApproval: ((request: ApprovalRequest) => Promise<ApprovalAnswer>) | null;
+  local: LocalTools | null;
 }
 
 const BODY_LIMIT = 4 * 1024 * 1024;
@@ -238,6 +245,62 @@ export function createMcpRelay({
     return upstream;
   }
 
+  /**
+   * The tools the app serves itself: a plain MCP server, one JSON-RPC message
+   * per request. Nothing here goes to Flexkit.
+   */
+  async function handleLocal(request: IncomingMessage, response: ServerResponse, local: LocalTools): Promise<void> {
+    if (request.method !== 'POST') {
+      refuse(response, 405, 'Method not allowed');
+
+      return;
+    }
+
+    const body = await readBody(request);
+    let message: unknown = null;
+
+    try {
+      message = body ? JSON.parse(body.toString('utf8')) : null;
+    } catch {
+      // Answered below.
+    }
+
+    if (!isRecord(message) || typeof message.method !== 'string') {
+      refuse(response, 400, 'Send one JSON-RPC message.');
+
+      return;
+    }
+
+    // A notification has no answer.
+    if (message.id === undefined) {
+      response.writeHead(202).end();
+
+      return;
+    }
+
+    const params = isRecord(message.params) ? message.params : {};
+    let result: unknown = {};
+
+    if (message.method === 'initialize') {
+      result = {
+        protocolVersion: typeof params.protocolVersion === 'string' ? params.protocolVersion : '2025-06-18',
+        capabilities: { tools: {} },
+        serverInfo: { name: 'flexkit-local', version: '1.0.0' },
+      };
+    } else if (message.method === 'tools/list') {
+      result = { tools: local.tools };
+    } else if (message.method === 'tools/call') {
+      // The agent's request stays open while the person decides.
+      result = await local.call(typeof params.name === 'string' ? params.name : '', params.arguments);
+    }
+
+    if (!response.destroyed) {
+      response
+        .writeHead(200, { 'Content-Type': 'application/json' })
+        .end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }));
+    }
+  }
+
   async function handle(request: IncomingMessage, response: ServerResponse, port: number): Promise<void> {
     const key = keyOf(request);
     const session = key ? sessions.get(key) : undefined;
@@ -250,7 +313,9 @@ export function createMcpRelay({
       return;
     }
 
-    if ((request.url ?? '').split('?')[0] !== '/mcp') {
+    const [path] = (request.url ?? '').split('?');
+
+    if (path !== '/mcp' && path !== '/local') {
       refuse(response, 404, 'Not found');
 
       return;
@@ -258,6 +323,16 @@ export function createMcpRelay({
 
     if (!session) {
       refuse(response, 401, 'Unauthorized');
+
+      return;
+    }
+
+    if (path === '/local') {
+      if (session.local) {
+        await handleLocal(request, response, session.local);
+      } else {
+        refuse(response, 404, 'Not found');
+      }
 
       return;
     }
@@ -360,8 +435,8 @@ export function createMcpRelay({
   }
 
   return {
-    open: async (projectId, { onApproval } = {}) => {
-      const session: Session = { projectId, onApproval: onApproval ?? null };
+    open: async (projectId, { onApproval, local } = {}) => {
+      const session: Session = { projectId, onApproval: onApproval ?? null, local: local ?? null };
 
       // No token, no session: the turn then runs without Flexkit's tools.
       await grantFor(session);
@@ -373,6 +448,7 @@ export function createMcpRelay({
 
       return {
         url: `http://127.0.0.1:${port.toString()}/mcp`,
+        localUrl: local ? `http://127.0.0.1:${port.toString()}/local` : null,
         key,
         close: () => {
           sessions.delete(key);

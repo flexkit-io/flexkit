@@ -151,16 +151,19 @@ export function changeLocalAgentPath(projectId: string, id: string, action: 'cho
 /** The folders on this computer that local agents may read in a project. */
 export interface LocalAgentFoldersResponse {
   folders: string[];
+  /** Agents may ask to change files and run commands. Absent from apps that predate it. */
+  actions?: boolean;
 }
 
 /**
  * `add` opens the system's folder dialog in the desktop app; `remove` stops
- * sharing one folder. Either way the answer is the project's folders afterwards.
+ * sharing one folder; `set-actions` turns asking to change files and run
+ * commands on or off. The answer is the project's settings afterwards.
  */
 export async function changeLocalAgentFolders(
   projectId: string,
-  change: { action: 'add' } | { action: 'remove'; folder: string }
-): Promise<string[]> {
+  change: { action: 'add' } | { action: 'remove'; folder: string } | { action: 'set-actions'; enabled: boolean }
+): Promise<LocalAgentFoldersResponse> {
   const response = await fetch(localAgentPaths(projectId).folders(), {
     body: JSON.stringify(change),
     credentials: 'include',
@@ -173,5 +176,5 @@ export async function changeLocalAgentFolders(
     throw new Error(getResponseErrorMessage(data, 'The desktop app could not make that change.'));
   }
 
-  return (data as LocalAgentFoldersResponse).folders;
+  return data as LocalAgentFoldersResponse;
 }

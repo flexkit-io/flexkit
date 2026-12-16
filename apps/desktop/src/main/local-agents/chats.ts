@@ -13,6 +13,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { agentEnv, APPROVAL_WAIT_SECONDS, RELAY_KEY_ENV } from './driver.ts';
 import type { AgentDriver, ChatChunk, RunningTurn } from './driver.ts';
+import { createLocalActions } from './local-actions.ts';
 import type { ApprovalAnswer, ApprovalRequest, McpRelay } from './relay.ts';
 import { splitRichOutput } from './rich-output.ts';
 import type { SpecPart } from './rich-output.ts';
@@ -243,6 +244,7 @@ export function createLocalAgentChats({
   drivers,
   relay,
   folders,
+  actions,
   env,
   now = () => new Date(),
 }: {
@@ -256,6 +258,8 @@ export function createLocalAgentChats({
   relay?: Pick<McpRelay, 'open'>;
   /** The folders the person lets agents read in a project. */
   folders?: (projectId: string) => Promise<string[]>;
+  /** Whether the person lets agents ask to change files and run commands in a project. */
+  actions?: (projectId: string) => Promise<boolean>;
   env: NodeJS.ProcessEnv;
   now?: () => Date;
 }): LocalAgentChats {
@@ -382,8 +386,28 @@ export function createLocalAgentChats({
     /** The reply's record of what it sent to the web, once there is something in it. */
     let web: ToolPart | null = null;
     // No way to Flexkit (signed out, or the platform has the feature off) is not a reason to refuse the turn.
-    const mcp = (await relay?.open(projectId, { onApproval: askPerson }).catch(() => null)) ?? null;
     const readable = (await folders?.(projectId).catch(() => [])) ?? [];
+    const environment = agentEnv(env, target.searchPath);
+    const acting = driver.actions !== undefined && ((await actions?.(projectId).catch(() => false)) ?? false);
+    const mcp =
+      (await relay
+        ?.open(projectId, {
+          onApproval: askPerson,
+          local:
+            acting && driver.actions
+              ? createLocalActions({
+                  style: driver.actions,
+                  folders: readable,
+                  // A command runs where the person's files are, or in the turn's own empty folder.
+                  cwd: readable[0] ?? cwd,
+                  // Without the relay key, which is the agent's alone.
+                  env: environment,
+                  shell: env.SHELL,
+                  ask: askPerson,
+                })
+              : undefined,
+        })
+        .catch(() => null)) ?? null;
 
     /**
      * Shows a change the agent wants to make as a question in the chat and
@@ -440,7 +464,7 @@ export function createLocalAgentChats({
       cwd,
       // The relay key goes in the environment, which other people on the computer cannot read.
       env: {
-        ...agentEnv(env, target.searchPath),
+        ...environment,
         ...(mcp
           ? {
               [RELAY_KEY_ENV]: mcp.key,
@@ -452,7 +476,7 @@ export function createLocalAgentChats({
       },
       sessionId: stored.sessionId,
       prompt: content,
-      mcp: mcp ? { url: mcp.url, writes: true } : null,
+      mcp: mcp ? { url: mcp.url, writes: true, actionsUrl: mcp.localUrl } : null,
       folders: readable,
       onChunk: (chunk) => {
         if (chunk.type === 'tool-call' || chunk.type === 'activity') {

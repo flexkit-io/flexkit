@@ -107,6 +107,7 @@ function createLocalAgents(): { handle: LocalAgentHandler; shutdown: () => void 
     drivers: { 'claude-code': claudeCodeDriver, codex: codexDriver },
     relay,
     folders: folders.list,
+    actions: folders.actions,
     env: process.env,
   });
 

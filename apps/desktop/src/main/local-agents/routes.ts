@@ -216,9 +216,11 @@ async function handleChats(
  * - `GET /agents`: every agent the app knows and its state on this computer (`?fresh=1` skips the cache).
  * - `PUT /agents/<id>` with `{ enabled }`: the person turns an agent on or off.
  * - `POST /agents/<id>/path` with `{ action: 'choose' | 'reset' }`: pick the program in a system dialog, or go back to the lookup.
- * - `GET /folders`: the folders on this computer agents may read in this project.
+ * - `GET /folders`: the folders on this computer agents may read in this project, and whether they may ask to
+ *   change files and run commands (`actions`).
  * - `POST /folders` with `{ action: 'add' }`: pick one more in a system dialog. With
- *   `{ action: 'remove', folder }`: stop sharing one. A folder is never added by a path from the page.
+ *   `{ action: 'remove', folder }`: stop sharing one. With `{ action: 'set-actions', enabled }`: turn the asking
+ *   on or off. A folder is never added by a path from the page.
  * - `/chats…`: chats with an agent, see `handleChats`.
  *
  * The routes sit under a project like the rest of the API, but agents and
@@ -243,8 +245,13 @@ export function createLocalAgentHandler({
     }
 
     if (route.path === '/folders') {
+      const access = async (): Promise<{ actions: boolean; folders: string[] }> => ({
+        actions: await folders.actions(route.projectId),
+        folders: await folders.list(route.projectId),
+      });
+
       if (request.method === 'GET') {
-        return json({ folders: await folders.list(route.projectId) });
+        return json(await access());
       }
 
       if (request.method !== 'POST') {
@@ -255,21 +262,34 @@ export function createLocalAgentHandler({
 
       if (body?.action === 'add') {
         return answer(
-          () => folders.add(route.projectId),
-          (list) => ({ folders: list })
+          async () => {
+            await folders.add(route.projectId);
+
+            return access();
+          },
+          (changed) => changed
         );
       }
 
       if (body?.action === 'remove' && typeof body.folder === 'string') {
-        const { folder } = body;
+        await folders.remove(route.projectId, body.folder);
 
-        return answer(
-          () => folders.remove(route.projectId, folder),
-          (list) => ({ folders: list })
-        );
+        return json(await access());
       }
 
-      return json({ error: 'Expected { "action": "add" } or { "action": "remove", "folder": "<path>" }' }, 400);
+      if (body?.action === 'set-actions' && typeof body.enabled === 'boolean') {
+        await folders.setActions(route.projectId, body.enabled);
+
+        return json(await access());
+      }
+
+      return json(
+        {
+          error:
+            'Expected { "action": "add" }, { "action": "remove", "folder" } or { "action": "set-actions", "enabled" }',
+        },
+        400
+      );
     }
 
     if (section === 'chats') {

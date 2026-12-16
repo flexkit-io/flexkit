@@ -9,6 +9,7 @@
 
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import type { LocalActionStyle } from './local-actions.ts';
 
 /**
  * What a turn reports as it runs. Text and reasoning are chunks of the chat
@@ -45,6 +46,12 @@ export interface TurnOutcome {
 export interface McpAccess {
   url: string;
   writes: boolean;
+  /**
+   * Where the agent asks to change files and run commands, each decided by
+   * the person in the chat (see `local-actions.ts`). Null or absent when the
+   * person has not turned that on: the agent then cannot do either.
+   */
+  actionsUrl?: string | null;
 }
 
 /** How long an agent is told to wait for a tool: the server keeps a change open for approval for ten minutes. */
@@ -68,17 +75,36 @@ export function shownPath(folders: readonly string[], path: string): string {
   return path;
 }
 
-/** What an agent is told about the folders it may read. */
-export function foldersNote(folders: readonly string[]): string {
-  return [
-    folders.length === 1
-      ? 'The person lets you read the files in this folder on their computer:'
-      : 'The person lets you read the files in these folders on their computer:',
-    ...folders,
-    'You can list, search and read them. You cannot change files, and nothing else on the computer is yours to read.',
-    // Without this, an agent asked about the project has gone looking for it in the files.
-    "They are the person's own files, not the Flexkit project: for the project's content and schema, use the Flexkit tools.",
-  ].join('\n');
+/**
+ * What an agent is told about the person's computer: the folders it may
+ * read, and how changing a file or running a command works when the person
+ * allows asking for that (`acting` says how, in the agent's own terms). Null
+ * when there is nothing to tell.
+ */
+export function computerNote(folders: readonly string[], acting: string | null = null): string | null {
+  const lines =
+    folders.length === 0
+      ? []
+      : [
+          folders.length === 1
+            ? 'The person lets you read the files in this folder on their computer:'
+            : 'The person lets you read the files in these folders on their computer:',
+          ...folders,
+          acting === null
+            ? 'You can list, search and read them. You cannot change files, and nothing else on the computer is yours to read.'
+            : 'You can list, search and read them. Nothing else on the computer is yours to read.',
+          // Without this, an agent asked about the project has gone looking for it in the files.
+          "They are the person's own files, not the Flexkit project: for the project's content and schema, use the Flexkit tools.",
+        ];
+
+  if (acting !== null) {
+    lines.push(
+      acting,
+      'The person is asked to approve each one in the chat and sees exactly what it is. When they decline, do not try another way.'
+    );
+  }
+
+  return lines.length > 0 ? lines.join('\n') : null;
 }
 
 /** The environment variable that holds the relay key for the agent. */
@@ -109,6 +135,8 @@ export interface RunningTurn {
 
 export interface AgentDriver {
   start: (input: TurnInput) => RunningTurn;
+  /** How this agent gets to change files and run commands; absent when it cannot yet. */
+  actions?: LocalActionStyle;
 }
 
 /** Reads one line of the program's output and reports what it means. */

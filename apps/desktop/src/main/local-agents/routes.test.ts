@@ -12,6 +12,8 @@ const NO_FOLDERS: LocalAgentFolders = {
   list: () => Promise.resolve([]),
   add: () => Promise.resolve([]),
   remove: () => Promise.resolve([]),
+  actions: () => Promise.resolve(false),
+  setActions: (_projectId, enabled) => Promise.resolve(enabled),
 };
 const BASE = `${ORIGIN}/api/flexkit/abcdefghij/local-agent`;
 

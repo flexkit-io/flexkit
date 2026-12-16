@@ -20,6 +20,9 @@ export interface LocalAgentFolders {
   add: (projectId: string) => Promise<string[]>;
   /** Stops sharing one folder. A path that is not among the project's folders changes nothing. */
   remove: (projectId: string, path: unknown) => Promise<string[]>;
+  /** Whether agents may ask to change files and run commands in the project. Off until the person turns it on. */
+  actions: (projectId: string) => Promise<boolean>;
+  setActions: (projectId: string, enabled: boolean) => Promise<boolean>;
 }
 
 /** True when `inner` is `outer` or inside it. */
@@ -37,8 +40,15 @@ async function isDirectory(path: string): Promise<boolean> {
   }
 }
 
-function parse(text: string): { [projectId: string]: string[] } {
-  const folders: { [projectId: string]: string[] } = {};
+interface Stored {
+  folders: { [projectId: string]: string[] };
+  /** The projects where agents may ask to change files and run commands. */
+  actions: { [projectId: string]: true };
+}
+
+function parse(text: string): Stored {
+  const folders: Stored['folders'] = {};
+  const actions: Stored['actions'] = {};
 
   try {
     const stored: unknown = JSON.parse(text);
@@ -57,11 +67,22 @@ function parse(text: string): { [projectId: string]: string[] } {
         }
       }
     }
+
+    const enabled: unknown =
+      typeof stored === 'object' && stored !== null && 'actions' in stored ? stored.actions : null;
+
+    if (typeof enabled === 'object' && enabled !== null) {
+      for (const [projectId, value] of Object.entries(enabled)) {
+        if (value === true) {
+          actions[projectId] = true;
+        }
+      }
+    }
   } catch {
     // An unreadable file is the same as no choices.
   }
 
-  return folders;
+  return { folders, actions };
 }
 
 export function createLocalAgentFolders({
@@ -79,29 +100,24 @@ export function createLocalAgentFolders({
   // One change at a time, so two quick changes do not overwrite each other.
   let queue: Promise<unknown> = Promise.resolve();
 
-  async function read(): Promise<{ [projectId: string]: string[] }> {
+  async function read(): Promise<Stored> {
     try {
       return parse(await readFile(file, 'utf8'));
     } catch {
-      return {};
+      return { folders: {}, actions: {} };
     }
   }
 
-  function change(projectId: string, update: (current: string[]) => string[]): Promise<void> {
+  function write(update: (stored: Stored) => void): Promise<void> {
     const next = queue.then(async () => {
-      const folders = await read();
-      const updated = update(folders[projectId] ?? []);
+      const stored = await read();
 
-      if (updated.length === 0) {
-        delete folders[projectId];
-      } else {
-        folders[projectId] = updated;
-      }
+      update(stored);
 
       const temporary = `${file}.tmp`;
 
       await mkdir(dirname(file), { recursive: true });
-      await writeFile(temporary, `${JSON.stringify({ version: 2, folders }, null, 2)}\n`, { mode: 0o600 });
+      await writeFile(temporary, `${JSON.stringify({ version: 2, ...stored }, null, 2)}\n`, { mode: 0o600 });
       await rename(temporary, file);
     });
 
@@ -110,8 +126,20 @@ export function createLocalAgentFolders({
     return next;
   }
 
+  function change(projectId: string, update: (current: string[]) => string[]): Promise<void> {
+    return write(({ folders }) => {
+      const updated = update(folders[projectId] ?? []);
+
+      if (updated.length === 0) {
+        delete folders[projectId];
+      } else {
+        folders[projectId] = updated;
+      }
+    });
+  }
+
   async function list(projectId: string): Promise<string[]> {
-    const paths = (await read())[projectId] ?? [];
+    const paths = (await read()).folders[projectId] ?? [];
     const present = await Promise.all(paths.map(isDirectory));
 
     return paths.filter((_, index) => present[index]);
@@ -140,7 +168,7 @@ export function createLocalAgentFolders({
         throw new LocalAgentRefusal('Choose a folder inside your home folder, not all of it.');
       }
 
-      const current = (await read())[projectId] ?? [];
+      const current = (await read()).folders[projectId] ?? [];
 
       // A folder inside one that is already shared adds nothing.
       if (!current.some((folder) => isWithin(folder, path))) {
@@ -164,6 +192,18 @@ export function createLocalAgentFolders({
       }
 
       return list(projectId);
+    },
+    actions: async (projectId) => (await read()).actions[projectId] === true,
+    setActions: async (projectId, enabled) => {
+      await write(({ actions }) => {
+        if (enabled) {
+          actions[projectId] = true;
+        } else {
+          delete actions[projectId];
+        }
+      });
+
+      return enabled;
     },
   };
 }

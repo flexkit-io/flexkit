@@ -109,6 +109,7 @@ test('the home folder and anything above it cannot be picked', async () => {
 
 test('the folder routes add in the app and never take a folder to add from the page', async () => {
   const calls: string[] = [];
+  let acting = false;
   const handle = createLocalAgentHandler({
     protocol: 1,
     agents: {} as LocalAgentService,
@@ -129,6 +130,13 @@ test('the folder routes add in the app and never take a folder to add from the p
 
         return Promise.resolve([]);
       },
+      actions: () => Promise.resolve(acting),
+      setActions: (projectId, enabled) => {
+        calls.push(`actions ${projectId} ${String(enabled)}`);
+        acting = enabled;
+
+        return Promise.resolve(enabled);
+      },
     },
   });
   const url = 'flexkit://app/api/flexkit/project1/local-agent/folders';
@@ -140,11 +148,11 @@ test('the folder routes add in the app and never take a folder to add from the p
 
   const shown = await handle(new Request(url), { projectId: 'project1', path: '/folders' });
 
-  assert.deepEqual(await shown.json(), { folders: ['/Users/someone/data'] });
+  assert.deepEqual(await shown.json(), { actions: false, folders: ['/Users/someone/data'] });
 
   const removed = await post({ action: 'remove', folder: '/Users/someone/data' });
 
-  assert.deepEqual(await removed.json(), { folders: [] });
+  assert.deepEqual(await removed.json(), { actions: false, folders: ['/Users/someone/data'] });
 
   // A path sent along with `add` is not looked at: the dialog decides.
   const refused = await post({ action: 'add', folder: '/etc' });
@@ -153,7 +161,15 @@ test('the folder routes add in the app and never take a folder to add from the p
   assert.equal((await post({ folder: '/etc' })).status, 400);
   assert.equal((await post({ action: 'set', folder: '/etc' })).status, 400);
   assert.equal((await post({ action: 'remove' })).status, 400);
-  assert.deepEqual(calls, ['list project1', 'remove project1 /Users/someone/data', 'add project1']);
+  assert.equal((await post({ action: 'set-actions', enabled: 'yes' })).status, 400);
+
+  const turnedOn = await post({ action: 'set-actions', enabled: true });
+
+  assert.deepEqual(await turnedOn.json(), { actions: true, folders: ['/Users/someone/data'] });
+  assert.deepEqual(
+    calls.filter((call) => !call.startsWith('list')),
+    ['remove project1 /Users/someone/data', 'add project1', 'actions project1 true']
+  );
 });
 
 test('with folders, Claude Code gets its reading tools only, confined to them', () => {

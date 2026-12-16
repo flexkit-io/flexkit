@@ -10,8 +10,9 @@
  * arrives in pieces the size of a message rather than word by word.
  */
 
-import { APPROVAL_WAIT_SECONDS, foldersNote, MCP_SERVER_NAME, RELAY_KEY_ENV, runTurnProcess } from './driver.ts';
+import { APPROVAL_WAIT_SECONDS, computerNote, MCP_SERVER_NAME, RELAY_KEY_ENV, runTurnProcess } from './driver.ts';
 import type { AgentDriver, ChatChunk, McpAccess, TurnTranslator } from './driver.ts';
+import { LOCAL_SERVER_NAME } from './local-actions.ts';
 
 /**
  * Features that give Codex something to act with or load the person's own
@@ -51,6 +52,11 @@ const DISABLED_FEATURES = [
  * also opens pages. It runs at Codex's provider, not on this computer, and
  * needs no approval. Commands still have no network.
  *
+ * When the person lets agents change files and run commands, Codex gets a
+ * second MCP server on the relay with `write_file` and `run_command`. Its own
+ * sandbox stays as it is: the app carries those out after the person
+ * approves, see `local-actions.ts`.
+ *
  * With folders to read, Codex gets its shell, which is how it reads files,
  * under a permission profile instead of the read-only sandbox: that sandbox
  * blocks writing but lets commands read the whole disk. The profile lets
@@ -71,6 +77,13 @@ export function codexArgs({
   mcp?: McpAccess | null;
   folders?: string[];
 }): string[] {
+  const note = computerNote(
+    folders,
+    mcp?.actionsUrl
+      ? `Your own shell cannot change anything. To run a command that changes something, use the ${LOCAL_SERVER_NAME} tool run_command; to create or replace a file in a shared folder, use the ${LOCAL_SERVER_NAME} tool write_file.`
+      : null
+  );
+
   return [
     'exec',
     ...(sessionId === null ? [] : ['resume']),
@@ -92,8 +105,6 @@ export function codexArgs({
             .join(',')}}`,
           '-c',
           'project_doc_max_bytes=0',
-          '-c',
-          `developer_instructions=${JSON.stringify(foldersNote(folders))}`,
         ]),
     // The value is TOML: a JSON string is one.
     ...(mcp === null
@@ -114,7 +125,21 @@ export function codexArgs({
                 `mcp_servers.${MCP_SERVER_NAME}.tool_timeout_sec=${APPROVAL_WAIT_SECONDS.toString()}`,
               ]
             : []),
+          ...(mcp.actionsUrl
+            ? [
+                '-c',
+                `mcp_servers.${LOCAL_SERVER_NAME}.url=${JSON.stringify(mcp.actionsUrl)}`,
+                '-c',
+                `mcp_servers.${LOCAL_SERVER_NAME}.bearer_token_env_var=${JSON.stringify(RELAY_KEY_ENV)}`,
+                // As with a change to records: the relay asks the person, so Codex must not refuse for want of one.
+                '-c',
+                `mcp_servers.${LOCAL_SERVER_NAME}.default_tools_approval_mode="approve"`,
+                '-c',
+                `mcp_servers.${LOCAL_SERVER_NAME}.tool_timeout_sec=${APPROVAL_WAIT_SECONDS.toString()}`,
+              ]
+            : []),
         ]),
+    ...(note === null ? [] : ['-c', `developer_instructions=${JSON.stringify(note)}`]),
     ...DISABLED_FEATURES.filter((feature) => folders.length === 0 || feature !== SHELL_FEATURE).flatMap((feature) => [
       '--disable',
       feature,
@@ -161,7 +186,34 @@ export function createCodexTranslator(): TurnTranslator {
 
   /** A call to one of Flexkit's tools, when it starts and when it ends. */
   function toolCall(item: { [key: string]: unknown }, finished: boolean): ChatChunk[] {
-    if (typeof item.id !== 'string' || typeof item.tool !== 'string' || item.server !== MCP_SERVER_NAME) {
+    if (typeof item.id !== 'string' || typeof item.tool !== 'string') {
+      return [];
+    }
+
+    // A file or a command the app handles after the person approves: the question in the chat says what it is.
+    if (item.server === LOCAL_SERVER_NAME) {
+      const chunks: ChatChunk[] = [];
+      const args = isRecord(item.arguments) ? item.arguments : {};
+      const detail = item.tool === 'run_command' ? args.command : args.path;
+
+      if (!calls.has(item.id)) {
+        calls.add(item.id);
+        chunks.push({
+          type: 'activity',
+          id: item.id,
+          label:
+            `${item.tool === 'run_command' ? 'Running' : 'Writing'} ${typeof detail === 'string' ? detail : ''}`.trim(),
+        });
+      }
+
+      if (finished) {
+        chunks.push({ type: 'tool-result', id: item.id, error: null });
+      }
+
+      return chunks;
+    }
+
+    if (item.server !== MCP_SERVER_NAME) {
       return [];
     }
 
@@ -308,6 +360,7 @@ export function createCodexTranslator(): TurnTranslator {
 }
 
 export const codexDriver: AgentDriver = {
+  actions: 'tools',
   start: (input) =>
     runTurnProcess({
       input,
