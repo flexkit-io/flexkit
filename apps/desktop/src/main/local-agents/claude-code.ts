@@ -37,6 +37,12 @@ import { LOCAL_SERVER_NAME, PERMISSION_TOOL } from './local-actions.ts';
  * takes for read-only without asking (checked on 2.1.345: `cat` of a file in
  * a working folder ran unasked); with it every command asks. `--restricted`
  * still refuses a file outside the shared folders before anyone is asked.
+ * `WebFetch` connects from this computer, and refuses `localhost` by name but
+ * not by number (checked on 2.1.345: it opened a connection to `127.0.0.1`).
+ * So its question goes to the same tool whether or not the person has turned
+ * changes and commands on, and the app allows a public address and refuses
+ * one on this computer or its network, without a card. Without that tool
+ * (no way to Flexkit) the turn can search the web but not fetch pages.
  *
  * `--bare` is deliberately not used: it ignores the person's subscription
  * sign-in.
@@ -53,6 +59,9 @@ export function claudeCodeArgs({
   folders?: string[];
 }): string[] {
   const actionsUrl = mcp?.actionsUrl ?? null;
+  const localUrl = mcp?.localUrl ?? actionsUrl;
+  // Pages are fetched only when the app can check each address first.
+  const webTools = localUrl === null ? ['WebSearch'] : WEB_TOOLS;
   const note = computerNote(
     folders,
     actionsUrl === null
@@ -85,27 +94,27 @@ export function claudeCodeArgs({
           JSON.stringify({
             mcpServers: {
               [MCP_SERVER_NAME]: server(mcp.url),
-              ...(actionsUrl === null ? {} : { [LOCAL_SERVER_NAME]: server(actionsUrl) }),
+              ...(localUrl === null ? {} : { [LOCAL_SERVER_NAME]: server(localUrl) }),
             },
           }),
         ]),
     // Flexkit's tools run without a prompt from Claude Code: reading needs none, and a change is put to the
-    // person by the relay, in the chat. The web tools run without one too.
+    // person by the relay, in the chat. A web search runs without one too. Fetching a page is not on this list,
+    // so Claude Code asks first, and the app answers by itself from the address (see `local-actions.ts`).
     '--allowedTools',
     ...(mcp === null ? [] : [`mcp__${MCP_SERVER_NAME}`]),
-    ...WEB_TOOLS,
-    ...(actionsUrl === null
+    'WebSearch',
+    ...(localUrl === null
       ? ['--permission-prompts', 'none']
       : [
           '--permission-prompts',
           'host',
           '--permission-prompt-tool',
           `mcp__${LOCAL_SERVER_NAME}__${PERMISSION_TOOL}`,
-          '--settings',
-          JSON.stringify({ permissions: { ask: ['Bash'] } }),
+          ...(actionsUrl === null ? [] : ['--settings', JSON.stringify({ permissions: { ask: ['Bash'] } })]),
         ]),
     '--tools',
-    [...(folders.length === 0 ? [] : READING_TOOLS), ...WEB_TOOLS, ...(actionsUrl === null ? [] : ACTION_TOOLS)].join(
+    [...(folders.length === 0 ? [] : READING_TOOLS), ...webTools, ...(actionsUrl === null ? [] : ACTION_TOOLS)].join(
       ','
     ),
     ...(folders.length === 0 ? [] : ['--add-dir', ...folders]),

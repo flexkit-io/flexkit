@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { claudeCodeArgs } from './claude-code.ts';
 import { codexArgs } from './codex.ts';
 import { createLocalAgentFolders } from './folders.ts';
-import { createLocalActions, permissionQuestion, writablePath } from './local-actions.ts';
+import { createLocalActions, permissionQuestion, webAddressProblem, writablePath } from './local-actions.ts';
 import type { ApprovalAnswer, ApprovalRequest } from './relay.ts';
 import { createMcpRelay } from './relay.ts';
 
@@ -274,14 +274,103 @@ test('with actions on, Claude Code asks through the relay before every write and
   // None of the tools that act is pre-allowed.
   const allowed = args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--permission-prompts'));
 
-  assert.deepEqual(allowed, ['mcp__flexkit', 'WebSearch', 'WebFetch']);
+  // Nor is fetching a page: the app checks each address.
+  assert.deepEqual(allowed, ['mcp__flexkit', 'WebSearch']);
   assert.ok(!args.some((arg) => arg.includes('bypass') || arg.includes('dangerously')));
 
   const off = claudeCodeArgs({ sessionId: 's', resume: false, mcp: { url, writes: true } });
 
   assert.equal(off[off.indexOf('--permission-prompts') + 1], 'none');
   assert.ok(!off.includes('--permission-prompt-tool') && !off.includes('--settings'));
-  assert.ok(!(off[off.indexOf('--tools') + 1] ?? '').includes('Bash'));
+  assert.equal(off[off.indexOf('--tools') + 1], 'WebSearch');
+
+  // With the app's tool but actions off, pages can be fetched and nothing else is added.
+  const web = claudeCodeArgs({
+    sessionId: 's',
+    resume: false,
+    mcp: { url, writes: true, localUrl: 'http://127.0.0.1:5000/local' },
+  });
+
+  assert.equal(web[web.indexOf('--tools') + 1], 'WebSearch,WebFetch');
+  assert.equal(web[web.indexOf('--permission-prompt-tool') + 1], 'mcp__flexkit_local__approve');
+  assert.ok(!web.includes('--settings'));
+  assert.deepEqual(web.slice(web.indexOf('--allowedTools') + 1, web.indexOf('--permission-prompts')), [
+    'mcp__flexkit',
+    'WebSearch',
+  ]);
+});
+
+test('a page is fetched only from a public address', async () => {
+  const names: { [host: string]: string[] } = {
+    'example.com': ['93.184.215.14', '2606:2800:21f:cb07:6820:80da:af6b:8b2c'],
+    'inside.example': ['10.1.2.3'],
+    'mixed.example': ['93.184.215.14', '127.0.0.1'],
+  };
+  const lookup = (host: string): Promise<string[]> =>
+    names[host] ? Promise.resolve(names[host]) : Promise.reject(new Error('ENOTFOUND'));
+
+  for (const url of [
+    'https://example.com/a?b=c',
+    'http://example.com:8080/',
+    'https://8.8.8.8/',
+    'https://[2606:4700::1111]/',
+  ]) {
+    assert.equal(await webAddressProblem(url, lookup), null, url);
+  }
+
+  for (const url of [
+    'http://127.0.0.1:3000/',
+    'http://2130706433/',
+    'http://0x7f.1/',
+    'http://0.0.0.0/',
+    'http://[::1]:8080/',
+    'http://[::ffff:127.0.0.1]/',
+    'http://[fe80::1]/',
+    'http://[fd00::1]/',
+    'http://192.168.1.1/admin',
+    'http://172.20.0.5/',
+    'http://169.254.169.254/latest/meta-data',
+    'http://100.64.0.1/',
+    'https://inside.example/',
+    'https://mixed.example/',
+    'https://unknown.example/',
+    'file:///etc/hosts',
+    'ftp://example.com/',
+    'not a url',
+    '',
+    null,
+  ]) {
+    assert.equal(typeof (await webAddressProblem(url, lookup)), 'string', String(url));
+  }
+});
+
+test("Claude Code's page fetches are decided by the app, with or without actions", async () => {
+  for (const actions of [true, false]) {
+    const { asked, ask } = asker('accept');
+    const local = createLocalActions({
+      style: 'permission-prompt',
+      actions,
+      folders: [],
+      cwd: '/',
+      env: {},
+      ask,
+      lookup: (host) => Promise.resolve(host === 'example.com' ? ['93.184.215.14'] : ['127.0.0.1']),
+    });
+    const answer = async (tool: string, input: object): Promise<{ behavior: string; updatedInput?: unknown }> =>
+      JSON.parse(textOf(await local.call('approve', { tool_name: tool, input }))) as { behavior: string };
+
+    const page = { url: 'https://example.com/', prompt: 'p' };
+
+    assert.deepEqual(await answer('WebFetch', page), { behavior: 'allow', updatedInput: page });
+    assert.equal((await answer('WebFetch', { url: 'https://here.example/' })).behavior, 'deny');
+    assert.equal((await answer('WebFetch', { url: 'http://127.0.0.1:9/' })).behavior, 'deny');
+    // The person is never asked about a page.
+    assert.equal(asked.length, 0);
+
+    // Anything else is the person's to decide, and only when they turned it on.
+    assert.equal((await answer('Bash', { command: 'ls' })).behavior, actions ? 'allow' : 'deny');
+    assert.equal(asked.length, actions ? 1 : 0);
+  }
 });
 
 test('with actions on, Codex gets the two tools on the relay and keeps its own sandbox', () => {

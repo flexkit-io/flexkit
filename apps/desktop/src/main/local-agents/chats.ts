@@ -394,9 +394,11 @@ export function createLocalAgentChats({
         ?.open(projectId, {
           onApproval: askPerson,
           local:
-            acting && driver.actions
+            // Claude Code always gets its permission tool: the app checks every page it fetches there.
+            driver.actions !== undefined && (acting || driver.actions === 'permission-prompt')
               ? createLocalActions({
                   style: driver.actions,
+                  actions: acting,
                   folders: readable,
                   // A command runs where the person's files are, or in the turn's own empty folder.
                   cwd: readable[0] ?? cwd,
@@ -476,7 +478,9 @@ export function createLocalAgentChats({
       },
       sessionId: stored.sessionId,
       prompt: content,
-      mcp: mcp ? { url: mcp.url, writes: true, actionsUrl: mcp.localUrl } : null,
+      mcp: mcp
+        ? { url: mcp.url, writes: true, localUrl: mcp.localUrl, actionsUrl: acting ? mcp.localUrl : null }
+        : null,
       folders: readable,
       onChunk: (chunk) => {
         if (chunk.type === 'tool-call' || chunk.type === 'activity') {

@@ -28,11 +28,10 @@ test("a turn names the session first and resumes it afterwards, with the person'
     assert.ok(first.includes(flag) && later.includes(flag), flag);
   }
 
-  // The web tools are the only built-in ones, and nothing can prompt.
-  assert.equal(first[first.indexOf('--tools') + 1], 'WebSearch,WebFetch');
-  assert.deepEqual(first.slice(first.indexOf('--allowedTools') + 1, first.indexOf('--allowedTools') + 5), [
+  // Web search is the only built-in tool, and nothing can prompt. Pages need the app to check each address.
+  assert.equal(first[first.indexOf('--tools') + 1], 'WebSearch');
+  assert.deepEqual(first.slice(first.indexOf('--allowedTools') + 1, first.indexOf('--allowedTools') + 4), [
     'WebSearch',
-    'WebFetch',
     '--permission-prompts',
     'none',
   ]);

@@ -179,7 +179,7 @@ test('with folders, Claude Code gets its reading tools only, confined to them', 
     folders: ['/Users/someone/data', '/Users/someone/My Files'],
   });
 
-  assert.equal(args[args.indexOf('--tools') + 1], 'Read,Glob,Grep,WebSearch,WebFetch');
+  assert.equal(args[args.indexOf('--tools') + 1], 'Read,Glob,Grep,WebSearch');
   assert.deepEqual(args.slice(args.indexOf('--add-dir') + 1, args.indexOf('--add-dir') + 4), [
     '/Users/someone/data',
     '/Users/someone/My Files',
@@ -197,7 +197,7 @@ test('with folders, Claude Code gets its reading tools only, confined to them', 
 
   const without = claudeCodeArgs({ sessionId: 's', resume: false });
 
-  assert.equal(without[without.indexOf('--tools') + 1], 'WebSearch,WebFetch');
+  assert.equal(without[without.indexOf('--tools') + 1], 'WebSearch');
   assert.ok(!without.includes('--add-dir'));
 });
 

@@ -52,6 +52,13 @@ export interface McpAccess {
    * person has not turned that on: the agent then cannot do either.
    */
   actionsUrl?: string | null;
+  /**
+   * Where the app's own small MCP server for this turn is, when there is one.
+   * Claude Code sends its permission questions there even when the person has
+   * not turned changes and commands on, so the app can check each page it
+   * wants to fetch.
+   */
+  localUrl?: string | null;
 }
 
 /** How long an agent is told to wait for a tool: the server keeps a change open for approval for ten minutes. */

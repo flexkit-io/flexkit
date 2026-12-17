@@ -19,7 +19,9 @@
  */
 
 import { spawn } from 'node:child_process';
+import { lookup as dnsLookup } from 'node:dns/promises';
 import { lstat, realpath, writeFile } from 'node:fs/promises';
+import { BlockList, isIP } from 'node:net';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ApprovalAnswer, ApprovalRequest } from './relay.ts';
 
@@ -137,6 +139,82 @@ export async function writablePath(folders: readonly string[], path: string): Pr
   return existing === null || existing.isFile() ? target : null;
 }
 
+/** Addresses that are this computer, its network, or not a place on the internet at all. */
+const NOT_PUBLIC = new BlockList();
+
+for (const [net, prefix] of [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10],
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16],
+  ['172.16.0.0', 12],
+  ['192.0.0.0', 24],
+  ['192.168.0.0', 16],
+  ['198.18.0.0', 15],
+  ['224.0.0.0', 3],
+] as const) {
+  NOT_PUBLIC.addSubnet(net, prefix, 'ipv4');
+}
+
+for (const [net, prefix] of [
+  ['::', 127],
+  ['64:ff9b::', 96],
+  ['fc00::', 7],
+  ['fe80::', 10],
+  ['ff00::', 8],
+] as const) {
+  NOT_PUBLIC.addSubnet(net, prefix, 'ipv6');
+}
+
+function isPublicAddress(address: string): boolean {
+  const mapped = /^::ffff:(?<v4>\d+\.\d+\.\d+\.\d+)$/i.exec(address)?.groups?.v4;
+  const plain = mapped ?? address;
+  const family = isIP(plain);
+
+  return family !== 0 && !NOT_PUBLIC.check(plain, family === 4 ? 'ipv4' : 'ipv6');
+}
+
+/** Finds the addresses a name stands for. */
+export type AddressLookup = (host: string) => Promise<string[]>;
+
+const systemLookup: AddressLookup = async (host) =>
+  (await dnsLookup(host, { all: true })).map((entry) => entry.address);
+
+/**
+ * Whether a page may be fetched from this computer: only over http or https,
+ * and only from a public address. A name is looked up first, so one that
+ * stands for this computer or its network is refused like the number would
+ * be. Null when it may; otherwise why not, in words for the agent.
+ *
+ * This is a check before the fetch, not a wall around it: a name can change
+ * what it stands for between the check and the fetch.
+ */
+export async function webAddressProblem(url: unknown, lookup: AddressLookup = systemLookup): Promise<string | null> {
+  let parsed: URL;
+
+  try {
+    parsed = new URL(typeof url === 'string' ? url : '');
+  } catch {
+    return 'That is not a web address.';
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return 'Only http and https addresses can be fetched.';
+  }
+
+  const host = parsed.hostname.replace(/^\[|\]$/g, '');
+  const addresses = isIP(host) === 0 ? await lookup(host).catch(() => []) : [host];
+
+  if (addresses.length === 0) {
+    return 'That address could not be looked up, so it was not fetched.';
+  }
+
+  return addresses.every(isPublicAddress)
+    ? null
+    : 'That address is on this computer or its network. Only public web addresses can be fetched.';
+}
+
 /** Runs an approved command in the person's shell and reports how it ended. */
 function runCommand(
   command: string,
@@ -173,13 +251,21 @@ const UNANSWERED = 'The person did not answer, so nothing was done.';
 
 export function createLocalActions({
   style,
+  actions = true,
   folders,
   cwd,
   env,
   shell = '/bin/sh',
   ask,
+  lookup,
 }: {
   style: LocalActionStyle;
+  /**
+   * False when the person has not turned changes and commands on. Claude Code
+   * still asks here before it fetches a page, and anything else is refused
+   * without asking the person.
+   */
+  actions?: boolean;
   /** The folders the person shares. Files can be written there and nowhere else. */
   folders: readonly string[];
   /** Where an approved command runs. */
@@ -189,6 +275,8 @@ export function createLocalActions({
   shell?: string;
   /** Puts the question to the person and waits for the answer. */
   ask: (request: ApprovalRequest) => Promise<ApprovalAnswer>;
+  /** How a page's address is looked up before Claude Code may fetch it. */
+  lookup?: AddressLookup;
 }): LocalTools {
   if (style === 'permission-prompt') {
     return {
@@ -210,6 +298,17 @@ export function createLocalActions({
         // A question about this server's own tool is the agent calling it by itself: there is nothing to grant.
         if (name !== PERMISSION_TOOL || typeof tool !== 'string' || tool.includes(LOCAL_SERVER_NAME)) {
           return deny('That is not something the person can approve.');
+        }
+
+        // A page is not put to the person: the app decides from where it is.
+        if (tool === 'WebFetch') {
+          const problem = await webAddressProblem(isRecord(input) ? input.url : null, lookup);
+
+          return problem === null ? text(JSON.stringify({ behavior: 'allow', updatedInput: input })) : deny(problem);
+        }
+
+        if (!actions) {
+          return deny('The person has not allowed that here.');
         }
 
         const answer = await ask({ tool, message: permissionQuestion(tool, input) }).catch(() => 'cancel' as const);
