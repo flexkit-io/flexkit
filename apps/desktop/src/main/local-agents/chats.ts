@@ -9,7 +9,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { agentEnv, APPROVAL_WAIT_SECONDS, RELAY_KEY_ENV } from './driver.ts';
 import type { AgentDriver, ChatChunk, RunningTurn } from './driver.ts';
@@ -27,6 +27,8 @@ export { LOCAL_MODEL_PREFIX };
 const CHAT_ID = /^local-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const PROMPT_LIMIT = 200_000;
 const TITLE_LIMIT = 60;
+/** How long a title the person types can be. */
+const RENAME_LIMIT = 200;
 /** How long a change waits for the person's answer: as long as the server keeps it open. */
 const APPROVAL_TTL_MS = 10 * 60 * 1000;
 /** The part that asks the person to approve a change a local agent wants to make. */
@@ -136,6 +138,8 @@ interface Run {
   listeners: Set<() => void>;
   /** Settles once the turn's outcome is saved. */
   saved: Promise<void>;
+  /** The chat as the turn holds it and saves it at its end; a rename during the turn is made here too. */
+  stored: StoredChat;
 }
 
 export interface LocalAgentChats {
@@ -145,6 +149,10 @@ export interface LocalAgentChats {
   send: (projectId: string, chatId: string, input: { content: unknown; modelId?: unknown }) => Promise<ChatTurn | null>;
   /** The project's chats on this computer, the latest first. */
   list: (projectId: string) => Promise<Chat[]>;
+  /** Gives the chat another title. Null for a chat that does not exist. */
+  rename: (projectId: string, chatId: string, title: unknown) => Promise<{ chat: Chat } | null>;
+  /** Stops the chat's turn if one is running and deletes the chat from this computer. Null for a chat that does not exist. */
+  remove: (projectId: string, chatId: string) => Promise<{ success: true } | null>;
   /** A finished turn as it is saved to Flexkit; null when it is gone or still being written. */
   turn: (projectId: string, chatId: string, turnId: string) => Promise<LocalTurnBody | null>;
   detail: (projectId: string, chatId: string) => Promise<ChatDetail | null>;
@@ -362,6 +370,7 @@ export function createLocalAgentChats({
       approvals: new Map(),
       listeners: new Set(),
       saved: Promise.resolve(),
+      stored,
     };
     const userMessage: ChatMessage = {
       createdAt: at,
@@ -672,6 +681,48 @@ export function createLocalAgentChats({
       return chats
         .filter((chat): chat is Chat => chat !== null)
         .sort((a, b) => (b.lastMessageAt ?? b.createdAt).localeCompare(a.lastMessageAt ?? a.createdAt));
+    },
+    rename: async (projectId, chatId, title) => {
+      if (typeof title !== 'string' || !title.trim() || title.length > RENAME_LIMIT) {
+        throw new LocalAgentRefusal('Give the chat a title.');
+      }
+
+      const stored = await load(projectId, chatId);
+
+      if (!stored) {
+        return null;
+      }
+
+      const active = runs.get(chatId);
+
+      stored.chat.title = title.trim();
+      stored.chat.updatedAt = now().toISOString();
+
+      // A running turn saves its own copy when it ends: the new title goes there too.
+      if (active && !active.finished) {
+        active.stored.chat.title = stored.chat.title;
+      }
+
+      await save(projectId, stored);
+
+      return { chat: stored.chat };
+    },
+    remove: async (projectId, chatId) => {
+      if (!(await load(projectId, chatId))) {
+        return null;
+      }
+
+      const run = runs.get(chatId);
+
+      if (run && !run.finished) {
+        run.turn?.interrupt();
+        await run.saved.catch(() => undefined);
+      }
+
+      runs.delete(chatId);
+      await rm(fileOf(projectId, chatId), { force: true });
+
+      return { success: true };
     },
     turn: async (projectId, chatId, turnId) => {
       const stored = await load(projectId, chatId);

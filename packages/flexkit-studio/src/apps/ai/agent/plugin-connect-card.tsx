@@ -83,7 +83,10 @@ function ConsentDialog({
 }): JSX.Element {
   // Like the Marketplace, no scope is preselected when both are offered.
   const [scope, setScope] = useState<PluginScope | null>(scopes.length === 1 ? (scopes[0] ?? null) : null);
-  const promises = [...consentPromises(name, connect), { description: `Remove the connection to ${name} at any time.`, title: 'You stay in control' }];
+  const promises = [
+    ...consentPromises(name, connect),
+    { description: `Remove the connection to ${name} at any time.`, title: 'You stay in control' },
+  ];
 
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
@@ -126,7 +129,12 @@ function ConsentDialog({
         <p className="fk:text-center fk:text-xs fk:text-muted-foreground">
           You can manage connections anytime in AI → Plugins.
         </p>
-        <Button className="fk:w-full" disabled={busy || !scope} onClick={() => scope && onContinue(scope)} type="button">
+        <Button
+          className="fk:w-full"
+          disabled={busy || !scope}
+          onClick={() => scope && onContinue(scope)}
+          type="button"
+        >
           Continue
         </Button>
       </DialogContent>
@@ -239,32 +247,31 @@ export function PluginConnectCard({
       plugin,
       scope,
       reconnect ? { connectionId: reconnect.id, accessLevel: reconnect.accessLevel ?? null } : undefined
-    )
-      .then(
-        (connected) => {
-          setAttempt(attemptKey, null);
+    ).then(
+      (connected) => {
+        setAttempt(attemptKey, null);
 
-          // The token dialog was closed without connecting.
-          if (!connected) {
-            return;
-          }
-
-          // Refreshing the card is best-effort: the connection succeeded either
-          // way, and the chat continues with it (reporting its own errors).
-          mutate().catch(() => undefined);
-
-          if (base) {
-            revalidateKey(`${base}/plugins`).catch(() => undefined);
-          }
-
-          void chat?.onConnected(pluginId);
-        },
-        (reason: unknown) => {
-          const detail = reason instanceof Error ? reason.message : '';
-
-          setAttempt(attemptKey, { message: describeConnectFailure(plugin.name, detail), scope, status: 'failed' });
+        // The token dialog was closed without connecting.
+        if (!connected) {
+          return;
         }
-      );
+
+        // Refreshing the card is best-effort: the connection succeeded either
+        // way, and the chat continues with it (reporting its own errors).
+        mutate().catch(() => undefined);
+
+        if (base) {
+          revalidateKey(`${base}/plugins`).catch(() => undefined);
+        }
+
+        void chat?.onConnected(pluginId);
+      },
+      (reason: unknown) => {
+        const detail = reason instanceof Error ? reason.message : '';
+
+        setAttempt(attemptKey, { message: describeConnectFailure(plugin.name, detail), scope, status: 'failed' });
+      }
+    );
   }
 
   let status: JSX.Element | null = null;

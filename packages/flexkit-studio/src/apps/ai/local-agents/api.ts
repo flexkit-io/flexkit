@@ -124,11 +124,14 @@ export function localAgentPaths(projectId: string): {
   agent: (_id: string) => string;
   agentPath: (_id: string) => string;
   agents: (_fresh?: boolean) => string;
+  /** The project's chats on this computer. Absent from desktop apps that predate the list. */
+  chats: () => string;
   folders: () => string;
 } {
   const base = `/api/flexkit/${projectId}/local-agent`;
 
   return {
+    chats: () => `${base}/chats`,
     folders: () => `${base}/folders`,
     agent: (id) => `${base}/agents/${encodeURIComponent(id)}`,
     agentPath: (id) => `${base}/agents/${encodeURIComponent(id)}/path`,

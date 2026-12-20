@@ -94,6 +94,8 @@ function agentChange(change: () => Promise<LocalAgentStatus | null>): Promise<Re
  * - `POST /chats` with `{ message: { content }, modelId }`: a new chat and its first turn. The model id is
  *   `local-agent/<agent>`, or `local-agent/<agent>/<model>:<effort>` for a model and effort the person picked.
  * - `GET /chats/<id>`: the chat and its messages (`?view=status` for the short form the page polls).
+ * - `PATCH /chats/<id>` with `{ title }`: renames the chat. `DELETE /chats/<id>`: stops its turn and deletes it
+ *   from this computer. The copy on Flexkit is the Studio's to rename or delete.
  * - `POST /chats/<id>/messages` (or `/follow-ups`) with `{ content, modelId? }`: the next turn, with another
  *   model or effort of the same agent when one is named.
  * - `GET /chats/<id>/stream?workflowRunId=&startIndex=`: the turn's stream.
@@ -159,8 +161,24 @@ async function handleChats(
   }
 
   if (action === undefined) {
+    if (method === 'PATCH') {
+      const body = await readBody(request);
+
+      return answer(
+        () => chats.rename(projectId, id, body?.title),
+        (renamed) => renamed
+      );
+    }
+
+    if (method === 'DELETE') {
+      return answer(
+        () => chats.remove(projectId, id),
+        (removed) => removed
+      );
+    }
+
     if (method !== 'GET') {
-      return methodNotAllowed('GET');
+      return methodNotAllowed('GET, PATCH, DELETE');
     }
 
     return new URL(request.url).searchParams.get('view') === 'status'

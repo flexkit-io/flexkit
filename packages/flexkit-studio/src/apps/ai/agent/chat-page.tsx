@@ -1,6 +1,14 @@
 import type { JSX } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CheckIcon, CopyIcon, CornerDownRightIcon, LoaderCircle, PencilIcon, WandSparklesIcon } from 'lucide-react';
+import {
+  CheckIcon,
+  CopyIcon,
+  CornerDownRightIcon,
+  LaptopIcon,
+  LoaderCircle,
+  PencilIcon,
+  WandSparklesIcon,
+} from 'lucide-react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import useSWR, { useSWRConfig } from 'swr';
 import {
@@ -94,6 +102,7 @@ import {
 import { mergeChatDetail, sortChatMessages } from './chat-history';
 import { useConfig } from '../../../core/config/config-context';
 import { cn } from '../../../ui/lib/utils';
+import { describeLocalReply, openableChatId } from '../local-agents/history';
 import { ModelPicker } from '../model-picker';
 import {
   getLocalAgentModels,
@@ -396,10 +405,13 @@ function PersistedPart({
 
 function HistoryMessage({
   api,
+  localNote = null,
   message,
   showSuggestion = false,
 }: {
   api: ApiClient;
+  /** Says which local agent wrote the reply and where it ran; null for a cloud model's reply. */
+  localNote?: string | null;
   message: AgentChatMessage;
   /** Only the latest reply offers its follow-up; older ones would compete with it. */
   showSuggestion?: boolean;
@@ -454,6 +466,12 @@ function HistoryMessage({
         />
       ))}
       {message.error && !hasTurnErrorPart ? <ToolErrorLine message={message.error} /> : null}
+      {localNote ? (
+        <p className="fk:flex fk:items-center fk:gap-1.5 fk:text-xs fk:text-muted-foreground">
+          <LaptopIcon className="fk:size-3.5 fk:shrink-0" />
+          {localNote}
+        </p>
+      ) : null}
       {suggestedPrompt ? <SuggestedPromptChip prompt={suggestedPrompt} /> : null}
     </div>
   );
@@ -955,6 +973,11 @@ function ChatConversation({
     }
   );
   const data = resolveDetail(rawDetail);
+  // Names for the local agents and their models, where this is the desktop app.
+  const { data: localAgentsData } = useSWR<LocalAgentsResponse>(
+    hasLocalAgents() ? localAgentPaths(projectId).agents() : null,
+    fetcher
+  );
   // History pages are keyed by chat so that, with this component mounted
   // across chat navigation, the first render of another chat never shows this
   // chat's pages, and a late response for another chat is dropped.
@@ -1135,6 +1158,11 @@ function ChatConversation({
             <HistoryMessage
               api={api}
               key={message.id}
+              localNote={describeLocalReply(
+                message.modelId,
+                localAgentsData?.agents,
+                chatId !== null && isLocalChatId(chatId)
+              )}
               message={message}
               showSuggestion={!turnActive && message.id === latestAssistantId}
             />
@@ -1354,6 +1382,20 @@ export function AgentChatPage(): JSX.Element {
     projectId && hasLocalAgents() ? localAgentPaths(projectId).agents() : null,
     fetcher
   );
+  // A chat this computer has is opened as the local chat, whichever id the address names: a link from the
+  // hosted Studio, or a search result, names the saved copy.
+  const { data: localChatsData } = useSWR<{ chats: AgentChat[] }>(
+    projectId && chatId && !isLocalChatId(chatId) && hasLocalAgents() ? localAgentPaths(projectId).chats() : null,
+    fetcher
+  );
+  const localTwinId = chatId ? openableChatId(chatId, localChatsData?.chats) : null;
+
+  useEffect(() => {
+    if (chatId && localTwinId && localTwinId !== chatId) {
+      navigate(`${agentBase}/chats/${localTwinId}`, { replace: true });
+    }
+  }, [agentBase, chatId, localTwinId, navigate]);
+
   const localChatModelId = chatId && isLocalChatId(chatId) ? (chatDetail?.chat.modelId ?? null) : null;
   // A chat stays where it began: a local chat offers its own agent's models,
   // a platform chat the platform's models, and a new chat both.

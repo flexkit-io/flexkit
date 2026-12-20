@@ -94,6 +94,16 @@ function fakeChats(calls: string[] = []): LocalAgentChats {
     },
     list: () => Promise.resolve([{ id: 'local-1' } as never]),
     turn: () => Promise.resolve(null),
+    rename: (_projectId, chatId, title) => {
+      calls.push(`rename:${chatId}:${String(title)}`);
+
+      return reply(chatId, { chat: { id: chatId, title } } as never);
+    },
+    remove: (_projectId, chatId) => {
+      calls.push(`remove:${chatId}`);
+
+      return reply(chatId, { success: true } as const);
+    },
     detail: (_projectId, chatId) => reply(chatId, { messages: [] } as never),
     status: (_projectId, chatId) => reply(chatId, { latestMessage: null } as never),
     stream: (chatId, runId, startIndex) => {
@@ -280,6 +290,12 @@ test('chat routes mirror the cloud chat API', async () => {
   assert.deepEqual(await refused.json(), { error: 'Turn on Claude Code in Local agents first.' });
   assert.deepEqual(await (await send(handle, '/chats', 'GET')).json(), { chats: [{ id: 'local-1' }] });
   assert.equal((await send(handle, '/chats', 'PUT', {})).status, 405);
+  assert.deepEqual(await (await send(handle, '/chats/local-1', 'PATCH', { title: 'New' })).json(), {
+    chat: { id: 'local-1', title: 'New' },
+  });
+  assert.deepEqual(await (await send(handle, '/chats/local-1', 'DELETE')).json(), { success: true });
+  assert.equal((await send(handle, '/chats/local-9', 'DELETE')).status, 404);
+  assert.equal((await send(handle, '/chats/local-1', 'PUT', {})).status, 405);
   assert.equal(
     (
       await send(handle, '/chats', 'POST', {
@@ -320,6 +336,9 @@ test('chat routes mirror the cloud chat API', async () => {
   assert.deepEqual(calls, [
     'start:abcdefghij:hi:local-agent/claude-code',
     'start:abcdefghij:refuse:x',
+    'rename:local-1:New',
+    'remove:local-1',
+    'remove:local-9',
     'send:local-1:next',
     'send:local-1:more',
     'send:local-2:next',

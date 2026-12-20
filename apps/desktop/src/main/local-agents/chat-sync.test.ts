@@ -288,3 +288,27 @@ test("a turn is never saved under another account, and a kept-local project's tu
     assert.deepEqual(await queued('project1'), []);
   });
 });
+
+test('a chat can be renamed and deleted; a deleted chat has nothing left to save', async () => {
+  await withSync(async ({ chats, sync, sent, platform, finished, queued }) => {
+    platform.status = 503;
+
+    const { chat } = await chats.start('project1', { content: 'first line', modelId: 'local-agent/codex' });
+
+    await finished();
+    assert.equal((await chats.rename('project1', chat.id, '  Plans  '))?.chat.title, 'Plans');
+    assert.equal((await chats.list('project1'))[0]?.title, 'Plans');
+    await assert.rejects(chats.rename('project1', chat.id, ' '));
+    assert.equal(await chats.rename('project2', chat.id, 'x'), null);
+
+    assert.deepEqual(await chats.remove('project1', chat.id), { success: true });
+    assert.equal(await chats.detail('project1', chat.id), null);
+    assert.equal(await chats.remove('project1', chat.id), null);
+
+    platform.status = 200;
+    sent.length = 0;
+    await sync.resume();
+    assert.deepEqual(sent, []);
+    assert.deepEqual(await queued('project1'), []);
+  });
+});

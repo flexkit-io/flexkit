@@ -1,7 +1,15 @@
 import type { JSX } from 'react';
 import { lazy, Suspense, useId, useMemo, useState, useTransition } from 'react';
 import { format, formatDistance } from 'date-fns';
-import { ArrowRightIcon, CheckIcon, LoaderCircle, MoveRightIcon, PlayIcon, TriangleAlertIcon, XIcon } from 'lucide-react';
+import {
+  ArrowRightIcon,
+  CheckIcon,
+  LoaderCircle,
+  MoveRightIcon,
+  PlayIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from 'lucide-react';
 import { Link } from 'react-router-dom';
 import {
   Badge,
@@ -84,7 +92,9 @@ function DiffCell({ after, before }: { after: unknown; before: unknown }): JSX.E
 
   return (
     <span className="fk:inline-flex fk:flex-wrap fk:items-center fk:gap-1.5">
-      <span className="fk:rounded fk:bg-destructive/10 fk:px-1 fk:text-destructive fk:line-through fk:corner-squircle">{beforeText}</span>
+      <span className="fk:rounded fk:bg-destructive/10 fk:px-1 fk:text-destructive fk:line-through fk:corner-squircle">
+        {beforeText}
+      </span>
       <MoveRightIcon className="fk:size-3 fk:shrink-0 fk:text-muted-foreground" />
       <span className="fk:rounded fk:bg-success/15 fk:px-1 fk:text-success fk:corner-squircle">{afterText}</span>
     </span>
@@ -202,12 +212,15 @@ function OperationDocuments({
   return (
     <details className="fk:rounded-md fk:border fk:border-border fk:corner-squircle">
       <summary className="fk:cursor-pointer fk:px-3 fk:py-2 fk:text-xs fk:font-medium fk:text-muted-foreground">
-        {title ?? (chat ? 'Action details' : plugin ? 'Plugin tool and arguments' : `GraphQL documents (${operations.length})`)}
+        {title ??
+          (chat ? 'Action details' : plugin ? 'Plugin tool and arguments' : `GraphQL documents (${operations.length})`)}
       </summary>
       <div className="fk:space-y-3 fk:border-t fk:border-border fk:p-3">
         {operations.map((operation, index) => (
           <div className="fk:space-y-2" key={index.toString()}>
-            <pre className="fk:overflow-x-auto fk:rounded-md fk:bg-muted fk:p-3 fk:text-xs fk:corner-squircle">{operation.query}</pre>
+            <pre className="fk:overflow-x-auto fk:rounded-md fk:bg-muted fk:p-3 fk:text-xs fk:corner-squircle">
+              {operation.query}
+            </pre>
             {operation.variables && Object.keys(operation.variables).length > 0 ? (
               <pre className="fk:overflow-x-auto fk:rounded-md fk:bg-muted/60 fk:p-3 fk:text-xs fk:corner-squircle">
                 {JSON.stringify(operation.variables, null, 2)}
@@ -291,7 +304,6 @@ function getChatActionTitle(approval: AutomationApproval): string {
   return approval.kind === 'plugin' ? 'Use a connected app' : approval.operationsSummary;
 }
 
-
 function SchemaRowsTable({ operation }: { operation: AutomationApprovalPreviewOperation }): JSX.Element | null {
   if (operation.rows.length === 0) {
     return null;
@@ -313,7 +325,11 @@ function SchemaRowsTable({ operation }: { operation: AutomationApprovalPreviewOp
       <Table className="fk:text-xs">
         <TableHeader>
           <TableRow>
-            <TableHead className="fk:h-8">{operation.entity === 'scopes' || operation.entity === 'spaces' || operation.entity === 'studio' ? 'Setting' : 'Attribute'}</TableHead>
+            <TableHead className="fk:h-8">
+              {operation.entity === 'scopes' || operation.entity === 'spaces' || operation.entity === 'studio'
+                ? 'Setting'
+                : 'Attribute'}
+            </TableHead>
             {shownColumns.map((column) => (
               <TableHead className="fk:h-8" key={column}>
                 {column}
@@ -325,7 +341,11 @@ function SchemaRowsTable({ operation }: { operation: AutomationApprovalPreviewOp
           {operation.rows.map((row, index) => (
             <TableRow key={row.id ?? index.toString()}>
               <TableCell className="fk:py-1.5 fk:font-mono fk:text-[0.7rem]">
-                {operation.kind === 'delete' ? <span className="fk:line-through fk:text-destructive">{row.id}</span> : row.id}
+                {operation.kind === 'delete' ? (
+                  <span className="fk:line-through fk:text-destructive">{row.id}</span>
+                ) : (
+                  row.id
+                )}
                 {operation.kind === 'update' && row.before === null ? (
                   <Badge className="fk:ml-2" variant="secondary">
                     new
@@ -733,7 +753,9 @@ function AutomationProposalView({
   const instructionsId = useId();
   const created = approval.createdAutomation ?? null;
   const rows: { label: string; value: string }[] = [
-    ...(proposal.replacesMonitor ? [{ label: 'Replaces', value: `The monitor “${proposal.replacesMonitor}”, which stops once this exists` }] : []),
+    ...(proposal.replacesMonitor
+      ? [{ label: 'Replaces', value: `The monitor “${proposal.replacesMonitor}”, which stops once this exists` }]
+      : []),
     { label: 'Runs', value: proposal.triggers.join('\n') },
     ...(proposal.enabled === false
       ? [{ label: 'Status', value: 'Starts paused. Turn it on from its page once you have tried it.' }]
@@ -811,7 +833,10 @@ function AutomationProposalView({
             />
           </>
         ) : (
-          <p className="fk:whitespace-pre-wrap fk:rounded-md fk:border fk:p-3 fk:text-sm fk:corner-squircle" id={instructionsId}>
+          <p
+            className="fk:whitespace-pre-wrap fk:rounded-md fk:border fk:p-3 fk:text-sm fk:corner-squircle"
+            id={instructionsId}
+          >
             {instructions}
           </p>
         )}
@@ -835,7 +860,13 @@ function AutomationProposalView({
 }
 
 /** What changes on an existing automation: each changed setting before and after. */
-function AutomationChangeView({ approval, change }: { approval: AutomationApproval; change: AutomationChangePreview }): JSX.Element {
+function AutomationChangeView({
+  approval,
+  change,
+}: {
+  approval: AutomationApproval;
+  change: AutomationChangePreview;
+}): JSX.Element {
   const settings = change.changes.filter((field) => field.field !== 'instructions');
   const instructions = change.changes.find((field) => field.field === 'instructions');
 
@@ -946,7 +977,11 @@ function foldUnchanged(lines: DiffLine[]): FoldedDiffLine[] {
     const tail = end === lines.length ? 0 : DIFF_CONTEXT_LINES;
 
     if (run.length > head + tail + 1) {
-      folded.push(...run.slice(0, head), { count: run.length - head - tail, kind: 'folded' }, ...run.slice(run.length - tail));
+      folded.push(
+        ...run.slice(0, head),
+        { count: run.length - head - tail, kind: 'folded' },
+        ...run.slice(run.length - tail)
+      );
     } else {
       folded.push(...run);
     }
@@ -1324,7 +1359,7 @@ function ApprovalCardBody({
             : approval.kind === 'plugin'
               ? 'Review the account, tool, and arguments before allowing this external call.'
               : approval.kind === 'exec'
-                ? 'This command runs inside the run\'s ephemeral sandbox but may send data out or reach other hosts. Review the command line before allowing it.'
+                ? "This command runs inside the run's ephemeral sandbox but may send data out or reach other hosts. Review the command line before allowing it."
                 : 'No structured preview is available for this proposal. Review the raw GraphQL documents below.'}
         </div>
       )}
@@ -1334,7 +1369,9 @@ function ApprovalCardBody({
           chat={chat}
           operations={approval.operations}
           plugin={approval.kind === 'plugin' || approval.kind === 'exec'}
-          title={approval.kind === 'exec' ? 'Command and options' : approval.kind === 'schema' ? 'Operations' : undefined}
+          title={
+            approval.kind === 'exec' ? 'Command and options' : approval.kind === 'schema' ? 'Operations' : undefined
+          }
         />
       )}
 

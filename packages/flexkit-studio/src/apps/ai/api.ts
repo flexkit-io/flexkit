@@ -1,4 +1,5 @@
 import { agentChatsBasePath as getAgentChatsBasePath, isLocalChatId, isLocalModelId } from './local-agents/api';
+import { platformChatId } from './local-agents/history';
 import { getKnowledgeFileProblem } from '../knowledge/knowledge';
 import type {
   PluginConnection,
@@ -343,15 +344,39 @@ export function createApiClient(projectId: string): ApiClient {
         method: 'PATCH',
         body: JSON.stringify({ promptSuggestion: change }),
       }),
-    deleteAgentChat: async (chatId) =>
-      request<{ success: boolean }>(`${agentChatsBasePath}/${encodeURIComponent(chatId)}`, { method: 'DELETE' }),
+    deleteAgentChat: async (chatId) => {
+      const saved = `${agentChatsBasePath}/${encodeURIComponent(platformChatId(chatId))}`;
+
+      if (!isLocalChatId(chatId)) {
+        return request<{ success: boolean }>(saved, { method: 'DELETE' });
+      }
+
+      // A local chat is deleted on this computer, and its saved copy on Flexkit with it. A chat kept on the
+      // computer has no copy, so that half may find nothing.
+      const deleted = await request<{ success: boolean }>(chatPath(chatId), { method: 'DELETE' });
+
+      await request(saved, { method: 'DELETE' }).catch(() => null);
+
+      return deleted;
+    },
     getAgentChatStreamUrl: (chatId, workflowRunId) =>
       `${chatPath(chatId)}/stream?workflowRunId=${encodeURIComponent(workflowRunId)}`,
-    renameAgentChat: async (chatId, title) =>
-      request<{ chat: AgentChat }>(`${agentChatsBasePath}/${encodeURIComponent(chatId)}`, {
-        body: JSON.stringify({ title }),
-        method: 'PATCH',
-      }),
+    renameAgentChat: async (chatId, title) => {
+      const rename = (url: string): Promise<{ chat: AgentChat }> =>
+        request<{ chat: AgentChat }>(url, { body: JSON.stringify({ title }), method: 'PATCH' });
+      const saved = `${agentChatsBasePath}/${encodeURIComponent(platformChatId(chatId))}`;
+
+      if (!isLocalChatId(chatId)) {
+        return rename(saved);
+      }
+
+      // Here and on its saved copy, when it has one.
+      const renamed = await rename(chatPath(chatId));
+
+      await rename(saved).catch(() => null);
+
+      return renamed;
+    },
     sendAgentChatMessage: async (chatId, input) =>
       request<AgentChatTurn>(`${chatPath(chatId)}/messages`, {
         body: JSON.stringify(input),
