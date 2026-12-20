@@ -1,5 +1,26 @@
 # @flexkit/studio
 
+## 0.3.7
+
+### Patch Changes
+
+- 3fc99fd: `FlexkitDesktopBridge` has a new optional `localAgents` member. It belongs to an experimental desktop feature that is off by default, so nothing changes in the Studio you run today.
+- 3fc99fd: In a desktop app that can run local agents, the "Local agents" page has a new switch that lets agents ask to change files and run commands on your computer. It is off by default. When it is on, the chat shows the exact command or the file and its new contents each time, and nothing happens until you approve. Nothing changes in the hosted Studio or in desktop apps without the feature.
+- 3fc99fd: In a desktop app that can run local agents, a chat with one can now show an approval request when the agent wants to change records: the change is described, and nothing happens until you approve it. Nothing changes in the hosted Studio or in desktop apps without the feature.
+- 3fc99fd: In a desktop app that can run local agents, a message to a local agent can now carry attachments: Claude Code reads images, PDFs and text files, Codex reads images and text files. Create Image works in those chats too: Flexkit's image models make the image, so a cloud model answers that message and your local agent stays picked for the next one.
+- 3fc99fd: In a desktop app that can run local agents, the chat's model picker now also lists the agents turned on in "Local agents". A chat started with one runs on that computer and is kept there. Nothing changes in the hosted Studio or in desktop apps without the feature.
+- 3fc99fd: When a local agent asks to run a command, the approval card in the desktop app now says what each step of the command does and points out what deserves a second look, such as deleting files, using the network or writing outside the shared folders, above the command itself. Nothing changes in the hosted Studio.
+- 3fc99fd: In a desktop app that can run local agents, the "Local agents" page now lets you choose folders on your computer that agents can read during chats in the project. They cannot change the files, and the chat's status line shows what an agent is reading. Nothing changes in the hosted Studio or in desktop apps without the feature.
+- 3fc99fd: In a desktop app that can run local agents, the chat's model picker now lists each agent's own models next to its default, with the reasoning effort picked the same way as for a cloud model (for example Codex with one of its models on High). The model and effort can change between messages of a local chat. "Local agents" also gains a "Keep local chats on this computer" switch for desktop apps that save local chats to Flexkit. Nothing changes in the hosted Studio or in desktop apps without the feature.
+- 3fc99fd: In a desktop app that can run local agents, the "Local agents" page now says why an agent needs a sign-in of its own when it does, and wraps a long sign-in command instead of letting it run off the page. Nothing changes in the hosted Studio or in desktop apps without the feature.
+- 3fc99fd: In a desktop app that can run local agents, a reply that used the web now shows a "Web activity" list of its searches and the pages it opened. Nothing changes in the hosted Studio or in desktop apps without the feature.
+- 3fc99fd: Add a "Local agents" settings page to the AI app. It appears only in a desktop app that can run local agents, and lists the coding agents found on the computer with a switch to turn each one on. Nothing changes in the hosted Studio or in desktop apps without the feature.
+- 3fc99fd: In a desktop app that can run local agents, chats with a local agent are now in the same history as every other chat, marked with a small laptop. Opening one on the computer that has it continues with the agent; anywhere else it opens as the copy saved to Flexkit. Renaming or deleting it applies on the computer and to the saved copy. A reply written by a local agent says which agent and model wrote it.
+- 3fc99fd: The model picker in the chat composer and in the automation form now lists who makes the models (OpenAI, Anthropic and so on) instead of one long list; pointing at one opens its models beside it. Typing in its search box finds a model by name across all of them, and the closed picker is as wide as the model's name. Auto stays at the top.
+- 3fc99fd: In a desktop app that can run local agents, a chat can now move between cloud models and local agents. Every chat's model picker offers both; the chat continues where the picked model runs, and the new model is given what was said so far. A local chat can also move from one agent to another. In the hosted Studio, a chat last answered by a local agent continues with your usual model.
+- Updated dependencies [3fc99fd]
+  - @flexkit/agent-protocol@0.4.2
+
 ## 0.3.6
 
 ### Patch Changes
