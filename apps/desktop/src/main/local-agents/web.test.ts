@@ -7,6 +7,7 @@ import { LOCAL_AGENTS } from './catalog.ts';
 import { createLocalAgentChats, LOCAL_MODEL_PREFIX } from './chats.ts';
 import { createClaudeCodeTranslator } from './claude-code.ts';
 import type { AgentDriver, ChatChunk } from './driver.ts';
+import { NOT_FETCHED } from './local-actions.ts';
 
 test("Claude Code's web tools are reported as activity and as a record of what went to the web", () => {
   const translator = createClaudeCodeTranslator('s');
@@ -20,20 +21,54 @@ test("Claude Code's web tools are reported as activity and as a record of what w
     }),
     event({ type: 'content_block_stop', index }),
   ];
+  const answer = (id: string, refusal: string | null = null): string =>
+    JSON.stringify({
+      type: 'user',
+      message: {
+        content: [
+          refusal === null
+            ? { type: 'tool_result', tool_use_id: id, content: 'ok' }
+            : { type: 'tool_result', tool_use_id: id, is_error: true, content: refusal },
+        ],
+      },
+    });
   const chunks = [
     event({ type: 'message_start' }),
     ...call(0, 't1', 'WebSearch', { query: 'node lts' }),
     ...call(1, 't2', 'WebFetch', { url: 'https://nodejs.org/en/about', prompt: 'which is lts?' }),
     ...call(2, 't3', 'WebFetch', {}),
+    ...call(3, 't4', 'WebFetch', { url: 'http://127.0.0.1:3005/' }),
+    ...call(4, 't5', 'WebFetch', { url: 'https://gone.example/' }),
+    ...call(5, 't6', 'WebFetch', { url: 'https://slow.example/' }),
+    answer('t1'),
+    answer('t2'),
+    answer('t4', `${NOT_FETCHED} That address is on this computer or its network.`),
+    answer('t5', 'Request failed with status code 404'),
   ].flatMap((line) => translator.push(line));
 
+  // A search or page joins the record when its answer comes: one the app refused was never sent.
   assert.deepEqual(chunks, [
     { type: 'activity', id: 't1', label: 'Searching the web for "node lts"' },
-    { type: 'web', kind: 'search', text: 'node lts' },
     { type: 'activity', id: 't2', label: 'Reading https://nodejs.org/en/about' },
-    { type: 'web', kind: 'page', text: 'https://nodejs.org/en/about' },
     { type: 'activity', id: 't3', label: 'Reading a web page' },
+    { type: 'activity', id: 't4', label: 'Reading http://127.0.0.1:3005/' },
+    { type: 'activity', id: 't5', label: 'Reading https://gone.example/' },
+    { type: 'activity', id: 't6', label: 'Reading https://slow.example/' },
+    { type: 'web', kind: 'search', text: 'node lts' },
+    { type: 'tool-result', id: 't1', error: null },
+    { type: 'web', kind: 'page', text: 'https://nodejs.org/en/about' },
+    { type: 'tool-result', id: 't2', error: null },
+    {
+      type: 'tool-result',
+      id: 't4',
+      error: `${NOT_FETCHED} That address is on this computer or its network.`,
+    },
+    // A page that failed on the way was still asked for.
+    { type: 'web', kind: 'page', text: 'https://gone.example/' },
+    { type: 'tool-result', id: 't5', error: 'Request failed with status code 404' },
   ]);
+  // A fetch cut short by a stop may have gone out, so it is kept.
+  assert.deepEqual(translator.end(), [{ type: 'web', kind: 'page', text: 'https://slow.example/' }]);
 });
 
 test('a reply keeps one record of its searches and pages, in order', async () => {

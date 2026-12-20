@@ -524,6 +524,11 @@ export interface CodexSession {
   result: () => { status: TurnOutcome['status']; error: string | null } | null;
 }
 
+const STARTED_OVER_ID = 'codex-started-over';
+/** The first lines of a reply when Codex could not pick its conversation up again. It stays in the chat. */
+export const STARTED_OVER_NOTE =
+  '_Codex no longer has this conversation, so it started a new one. It does not remember the earlier messages._';
+
 /**
  * Runs the protocol of one turn: say hello, start or resume the conversation,
  * send the prompt, then report what comes back until Codex says the turn is
@@ -621,6 +626,16 @@ export function createCodexSession({
       }
 
       threadId = id;
+
+      if (kind === 'new-thread') {
+        // Said in the reply, so the person knows why Codex has forgotten the earlier messages.
+        emit([
+          { type: 'text-start', id: STARTED_OVER_ID },
+          { type: 'text-delta', id: STARTED_OVER_ID, delta: STARTED_OVER_NOTE },
+          { type: 'text-end', id: STARTED_OVER_ID },
+        ]);
+      }
+
       request('turn', 'turn/start', { threadId, input: [{ type: 'text', text: input.prompt }] });
     } else if (kind === 'turn') {
       const id = isRecord(response.turn) ? response.turn.id : null;

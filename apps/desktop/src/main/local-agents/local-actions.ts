@@ -201,6 +201,9 @@ function isPublicAddress(address: string): boolean {
   return family !== 0 && !NOT_PUBLIC.check(plain, family === 4 ? 'ipv4' : 'ipv6');
 }
 
+/** How the app's refusal of a page starts. The chat's record of the web leaves such a page out: nothing was sent. */
+export const NOT_FETCHED = 'Flexkit did not fetch this page.';
+
 /** Finds the addresses a name stands for. */
 export type AddressLookup = (host: string) => Promise<string[]>;
 
@@ -327,7 +330,9 @@ export function createLocalActions({
         if (tool === 'WebFetch') {
           const problem = await webAddressProblem(isRecord(input) ? input.url : null, lookup);
 
-          return problem === null ? text(JSON.stringify({ behavior: 'allow', updatedInput: input })) : deny(problem);
+          return problem === null
+            ? text(JSON.stringify({ behavior: 'allow', updatedInput: input }))
+            : deny(`${NOT_FETCHED} ${problem}`);
         }
 
         if (!actions) {

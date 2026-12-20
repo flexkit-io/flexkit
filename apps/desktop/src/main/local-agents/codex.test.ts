@@ -3,7 +3,13 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { answerCodexRequest, codexArgs, createCodexSession, createCodexTranslator } from './codex.ts';
+import {
+  answerCodexRequest,
+  codexArgs,
+  createCodexSession,
+  createCodexTranslator,
+  STARTED_OVER_NOTE,
+} from './codex.ts';
 import type { ChatChunk } from './driver.ts';
 import type { FileChange } from './local-actions.ts';
 import type { ApprovalAnswer, ApprovalRequest } from './relay.ts';
@@ -449,6 +455,12 @@ test('a later turn resumes the conversation, and starts a new one when Codex no 
   lost.reply(3, { thread: { id: 'thread-2' } });
   assert.equal(lost.codex.threadId(), 'thread-2');
   assert.equal(lost.wrote[4]?.method, 'turn/start');
+  // The reply opens by saying so, or the person would not know why Codex has forgotten the chat.
+  assert.deepEqual(
+    lost.chunks.flatMap((chunk) => (chunk.type === 'text-delta' ? [chunk.delta] : [])),
+    [STARTED_OVER_NOTE]
+  );
+  assert.deepEqual(kept.chunks, []);
 
   // A new conversation that cannot start is the end of the turn.
   const broken = session();

@@ -10,7 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { computerNote, MCP_SERVER_NAME, RELAY_KEY_ENV, runTurnProcess, shownPath } from './driver.ts';
 import type { AgentDriver, ChatChunk, McpAccess, TurnTranslator } from './driver.ts';
-import { LOCAL_SERVER_NAME, PERMISSION_TOOL } from './local-actions.ts';
+import { LOCAL_SERVER_NAME, NOT_FETCHED, PERMISSION_TOOL } from './local-actions.ts';
 
 /**
  * The arguments of a turn.
@@ -234,6 +234,11 @@ export function createClaudeCodeTranslator(sessionId: string, folders: string[] 
   const open = new Map<number, { id: string; kind: 'text' | 'reasoning' }>();
   /** Tool calls whose input is still arriving, by their block's index. */
   const calls = new Map<number, { id: string; name: string; json: string }>();
+  /**
+   * Searches and pages that have been asked for and not answered yet, by their call's id. One goes in the chat's
+   * record when its answer comes, unless the app refused it: then nothing was sent.
+   */
+  const web = new Map<string, ChatChunk[]>();
 
   function closeAll(): ChatChunk[] {
     const chunks = [...open.values()].map(({ id, kind }): ChatChunk => ({ type: `${kind}-end`, id }));
@@ -301,13 +306,12 @@ export function createClaudeCodeTranslator(sessionId: string, folders: string[] 
           // The input is only shown, never run from here.
         }
 
+        web.set(call.id, webUse(call.name, input));
+
         // Anything that is not one of Flexkit's tools is Claude Code's own.
         return call.name.startsWith(TOOL_PREFIX)
           ? [{ type: 'tool-call', id: call.id, name: call.name.slice(TOOL_PREFIX.length), input }]
-          : [
-              { type: 'activity', id: call.id, label: activityLabel(call.name, input, folders) },
-              ...webUse(call.name, input),
-            ];
+          : [{ type: 'activity', id: call.id, label: activityLabel(call.name, input, folders) }];
       }
 
       return [];
@@ -370,17 +374,18 @@ export function createClaudeCodeTranslator(sessionId: string, folders: string[] 
         Array.isArray(event.message.content) &&
         !event.parent_tool_use_id
       ) {
-        return event.message.content.flatMap((item): ChatChunk[] =>
-          isRecord(item) && item.type === 'tool_result' && typeof item.tool_use_id === 'string'
-            ? [
-                {
-                  type: 'tool-result',
-                  id: item.tool_use_id,
-                  error: item.is_error === true ? toolErrorText(item.content) : null,
-                },
-              ]
-            : []
-        );
+        return event.message.content.flatMap((item): ChatChunk[] => {
+          if (!isRecord(item) || item.type !== 'tool_result' || typeof item.tool_use_id !== 'string') {
+            return [];
+          }
+
+          const error = item.is_error === true ? toolErrorText(item.content) : null;
+          const used = web.get(item.tool_use_id) ?? [];
+
+          web.delete(item.tool_use_id);
+
+          return [...(error?.includes(NOT_FETCHED) ? [] : used), { type: 'tool-result', id: item.tool_use_id, error }];
+        });
       }
 
       // Events with a parent belong to a sub-agent's own conversation.
@@ -390,7 +395,14 @@ export function createClaudeCodeTranslator(sessionId: string, folders: string[] 
 
       return [];
     },
-    end: closeAll,
+    end: () => {
+      // A call cut short may already have gone out, so it is kept in the record.
+      const unanswered = [...web.values()].flat();
+
+      web.clear();
+
+      return [...unanswered, ...closeAll()];
+    },
     result: () => result,
     sessionId: () => (sessionStarted ? sessionId : null),
   };
