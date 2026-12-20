@@ -11,8 +11,11 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { attachmentsSummary, fetchAttachments, fileKind, readAttachments } from './attachments.ts';
+import type { ChatAttachment } from './attachments.ts';
 import { agentEnv, APPROVAL_WAIT_SECONDS, RELAY_KEY_ENV } from './driver.ts';
 import type { AgentDriver, ChatChunk, RunningTurn } from './driver.ts';
+import { catchUpPrompt } from './catch-up.ts';
 import type { LocalTurnBody } from './chat-sync.ts';
 import { createLocalActions } from './local-actions.ts';
 import { LOCAL_MODEL_PREFIX, parseLocalModelId } from './models.ts';
@@ -26,6 +29,8 @@ export { LOCAL_MODEL_PREFIX };
 
 const CHAT_ID = /^local-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const PROMPT_LIMIT = 200_000;
+/** Where a project's attached files are kept, inside the folder its turns run in. */
+const ATTACHMENTS_FOLDER = 'attachments';
 const TITLE_LIMIT = 60;
 /** How long a title the person types can be. */
 const RENAME_LIMIT = 200;
@@ -47,7 +52,12 @@ const WEB_ITEM_LIMIT = 200;
 const WEB_TEXT_LIMIT = 2_000;
 
 /** A stored part of a reply: text, reasoning, one tool call as the chat shows it, or a piece of a chart or table (both `data-*` parts). */
-export type ChatPart = { type: 'text' | 'reasoning'; text: string } | ToolPart | SpecPart;
+export type ChatPart = { type: 'text' | 'reasoning'; text: string } | FilePart | ToolPart | SpecPart;
+
+/** A file the person attached to their message, as the Studio shows it. */
+interface FilePart extends ChatAttachment {
+  type: 'file';
+}
 
 /** A tool call in the shape the Studio already renders for the cloud agent (`@flexkit/agent-protocol` data parts). */
 interface ToolPart {
@@ -69,6 +79,12 @@ export interface ChatMessage {
   kind: null;
   /** The agent, model and effort that wrote a reply, as the chat's model id was then. Absent on older chats. */
   modelId?: string | null;
+  /**
+   * Written elsewhere (by a cloud model, or on another computer) and brought
+   * into this chat so its history is whole. It is never saved to Flexkit
+   * from here: it came from there.
+   */
+  imported?: true;
   parts: ChatPart[] | null;
   role: 'user' | 'assistant';
   status: 'streaming' | 'complete' | 'failed';
@@ -112,6 +128,12 @@ interface StoredChat {
   agentId: string;
   /** The conversation's id in the agent's own session store; null until its first turn has begun one. */
   sessionId: string | null;
+  /**
+   * How many of the chat's messages the agent's session has seen. The ones
+   * after it were written without the agent and are handed over with the
+   * next message. Absent in chats where the agent wrote every reply.
+   */
+  sessionSeen?: number;
   /** Written by earlier versions, which named the session before it existed. */
   sessionStarted?: boolean;
   chat: Chat;
@@ -144,9 +166,22 @@ interface Run {
 
 export interface LocalAgentChats {
   /** Starts a chat with its first message. */
-  start: (projectId: string, input: { content: unknown; modelId: unknown }) => Promise<{ chat: Chat; turn: ChatTurn }>;
+  start: (
+    projectId: string,
+    input: { content: unknown; modelId: unknown; attachments?: unknown }
+  ) => Promise<{ chat: Chat; turn: ChatTurn }>;
   /** Null for a chat that does not exist. Refuses while a reply is still being written. */
-  send: (projectId: string, chatId: string, input: { content: unknown; modelId?: unknown }) => Promise<ChatTurn | null>;
+  /**
+   * `history` is the chat as Flexkit has it. Messages of it that are not here
+   * yet are added first, so a chat that went on with a cloud model, or began
+   * with one, continues here whole; a chat that is not on this computer at
+   * all is created from it. A model of another agent moves the chat to that agent.
+   */
+  send: (
+    projectId: string,
+    chatId: string,
+    input: { content: unknown; modelId?: unknown; attachments?: unknown; history?: unknown; title?: unknown }
+  ) => Promise<ChatTurn | null>;
   /** The project's chats on this computer, the latest first. */
   list: (projectId: string) => Promise<Chat[]>;
   /** Gives the chat another title. Null for a chat that does not exist. */
@@ -216,6 +251,97 @@ function finishedToolPart(part: ToolPart, error: string | null): ToolPart {
   };
 }
 
+const MESSAGE_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+/** How many messages of a chat, and how much of them, are taken from Flexkit at once. */
+const HISTORY_LIMIT = 500;
+const HISTORY_BYTES = 8 * 1024 * 1024;
+
+/**
+ * The messages of a chat as Flexkit has them, as the page passes them on.
+ * Only finished messages with a proper id are kept, in the shape the chat
+ * stores; anything else is left out.
+ */
+function readHistory(value: unknown): ChatMessage[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  const messages: ChatMessage[] = [];
+  let size = 0;
+
+  for (const entry of value.slice(-HISTORY_LIMIT)) {
+    if (typeof entry !== 'object' || entry === null) {
+      continue;
+    }
+
+    const message = entry as { [key: string]: unknown };
+    const { createdAt, id, role, textContent } = message;
+
+    if (
+      typeof id !== 'string' ||
+      !MESSAGE_ID.test(id) ||
+      (role !== 'user' && role !== 'assistant') ||
+      (message.status !== 'complete' && message.status !== 'failed') ||
+      typeof createdAt !== 'string' ||
+      Number.isNaN(Date.parse(createdAt)) ||
+      typeof textContent !== 'string' ||
+      // A notice in the chat, such as a watcher's report, is not part of what was said.
+      (message.kind !== undefined && message.kind !== null)
+    ) {
+      continue;
+    }
+
+    const parts = Array.isArray(message.parts)
+      ? message.parts.filter(
+          (part): part is ChatPart =>
+            typeof part === 'object' && part !== null && typeof (part as { type?: unknown }).type === 'string'
+        )
+      : null;
+
+    size += JSON.stringify(parts).length + textContent.length;
+
+    if (size > HISTORY_BYTES) {
+      break;
+    }
+
+    messages.push({
+      createdAt,
+      error: typeof message.error === 'string' ? message.error : null,
+      id,
+      imported: true,
+      kind: null,
+      modelId: typeof message.modelId === 'string' ? message.modelId : null,
+      parts,
+      role,
+      status: message.status,
+      textContent,
+      workflowRunId: null,
+    });
+  }
+
+  return messages;
+}
+
+/**
+ * A message as an agent that was not there is told of it: its words, and
+ * where its files and the images made in it are, which the words leave out.
+ */
+function heardText(message: ChatMessage): string {
+  const notes = (message.parts ?? []).flatMap((part) => {
+    const { data, filename, url } = part as { data?: { url?: unknown }; filename?: unknown; url?: unknown };
+
+    if (part.type === 'file' && typeof url === 'string') {
+      return [`[Attached file "${typeof filename === 'string' ? filename : 'file'}": ${url}]`];
+    }
+
+    return part.type === 'data-generated-image' && typeof data?.url === 'string'
+      ? [`[An image was created here: ${data.url}]`]
+      : [];
+  });
+
+  return [message.textContent, ...notes].join('\n');
+}
+
 type TextPart = Extract<ChatPart, { text: string }>;
 
 function applyChunk(
@@ -262,8 +388,11 @@ export function createLocalAgentChats({
   actions,
   env,
   onTurnSaved,
+  download,
   now = () => new Date(),
 }: {
+  /** Fetches an attached file from Flexkit's file store; the tests pass their own. */
+  download?: (url: string) => Promise<Buffer>;
   /** Told once a turn has ended and is saved here, so it can be saved to Flexkit too. */
   onTurnSaved?: (projectId: string, chatId: string, turnId: string) => void;
   /** Where chats are kept: one file per chat, in a folder per project. */
@@ -337,20 +466,69 @@ export function createLocalAgentChats({
     return stored;
   }
 
-  function readContent(input: { content: unknown }): string {
-    if (typeof input.content !== 'string' || !input.content.trim()) {
+  /** The person's message: their words, their files, or both. */
+  function readMessage(
+    projectId: string,
+    input: { content: unknown; attachments?: unknown }
+  ): { content: string; attachments: ChatAttachment[] } {
+    const attachments = readAttachments(input.attachments, projectId);
+    const content = typeof input.content === 'string' ? input.content : '';
+
+    if (!content.trim() && attachments.length === 0) {
       throw new LocalAgentRefusal('Write a message first.');
     }
 
-    if (input.content.length > PROMPT_LIMIT) {
+    if (content.length > PROMPT_LIMIT) {
       throw new LocalAgentRefusal('That message is too long.');
     }
 
-    return input.content;
+    return { content: content.trim() ? content : '', attachments };
+  }
+
+  /**
+   * A chat that began on Flexkit and continues here: it gets the id it has
+   * there, with `local-` in front, and its messages so far. Null without a
+   * local model to run it or a proper id.
+   */
+  function adopt(
+    chatId: string,
+    choice: ReturnType<typeof parseLocalModelId>,
+    history: ChatMessage[],
+    title: unknown
+  ): StoredChat | null {
+    if (!CHAT_ID.test(chatId) || !choice || history.length === 0) {
+      return null;
+    }
+
+    const at = now().toISOString();
+    const first = history.find((message) => message.role === 'user');
+
+    return {
+      version: 1,
+      agentId: choice.agentId,
+      sessionId: null,
+      sessionSeen: 0,
+      chat: {
+        createdAt: history[0]?.createdAt ?? at,
+        id: chatId,
+        lastMessageAt: null,
+        modelId: `${LOCAL_MODEL_PREFIX}${choice.agentId}`,
+        title:
+          typeof title === 'string' && title.trim()
+            ? title.trim().slice(0, RENAME_LIMIT)
+            : titleOf(first?.textContent ?? ''),
+        updatedAt: at,
+      },
+      messages: [],
+    };
   }
 
   /** Adds the turn's two messages to the chat, saves it, and starts the agent. */
-  async function runTurn(projectId: string, stored: StoredChat, content: string): Promise<ChatTurn> {
+  async function runTurn(
+    projectId: string,
+    stored: StoredChat,
+    { content, attachments }: { content: string; attachments: ChatAttachment[] }
+  ): Promise<ChatTurn> {
     const driver = drivers[stored.agentId];
     const target = await launch(stored.agentId);
 
@@ -358,9 +536,39 @@ export function createLocalAgentChats({
       throw new LocalAgentRefusal(`${target.definition.name} cannot be used in chats yet.`);
     }
 
+    for (const attachment of attachments) {
+      const kind = fileKind(attachment.mediaType);
+
+      if (kind !== null && kind !== 'text' && !driver.reads?.includes(kind)) {
+        throw new LocalAgentRefusal(
+          `${target.definition.name} cannot read ${kind === 'pdf' ? 'PDF files' : 'images'} here. Pick another model for this message.`
+        );
+      }
+    }
+
     const cwd = workspaceDir(projectId);
     const at = now().toISOString();
+    const userMessageId = randomUUID();
+    // The files are fetched into the folder the turn runs in, before anything is kept: a file that cannot be
+    // had refuses the message.
+    const fetched =
+      attachments.length === 0
+        ? { files: [], text: '' }
+        : await fetchAttachments({
+            attachments,
+            dir: join(cwd, ATTACHMENTS_FOLDER, stored.chat.id, userMessageId),
+            download,
+          });
     const choice = parseLocalModelId(stored.chat.modelId);
+    // What was said without this agent: everything, when its session is new; otherwise what came after its last turn.
+    const seen = stored.sessionId === null ? 0 : (stored.sessionSeen ?? stored.messages.length);
+    const prompt = catchUpPrompt(
+      stored.messages
+        .slice(seen)
+        .filter((message) => message.status !== 'streaming')
+        .map((message) => ({ role: message.role, textContent: heardText(message) })),
+      [fetched.text, content || 'See the attached files.'].filter(Boolean).join('\n\n')
+    );
     const run: Run = {
       id: `local-${randomUUID()}`,
       frames: [],
@@ -375,12 +583,15 @@ export function createLocalAgentChats({
     const userMessage: ChatMessage = {
       createdAt: at,
       error: null,
-      id: randomUUID(),
+      id: userMessageId,
       kind: null,
-      parts: [{ type: 'text', text: content }],
+      parts: [
+        ...attachments.map((attachment): FilePart => ({ ...attachment, type: 'file' })),
+        ...(content ? [{ type: 'text' as const, text: content }] : []),
+      ],
       role: 'user',
       status: 'complete',
-      textContent: content,
+      textContent: content || attachmentsSummary(attachments),
       workflowRunId: null,
     };
     const assistantMessage: ChatMessage = {
@@ -503,7 +714,8 @@ export function createLocalAgentChats({
           : {}),
       },
       sessionId: stored.sessionId,
-      prompt: content,
+      files: fetched.files,
+      prompt,
       model: choice?.model ?? null,
       effort: choice?.effort ?? null,
       mcp: mcp
@@ -587,6 +799,8 @@ export function createLocalAgentChats({
       assistantMessage.status = outcome.status === 'failed' ? 'failed' : 'complete';
       assistantMessage.error = outcome.error;
       stored.sessionId = outcome.sessionId ?? stored.sessionId;
+      // The agent has now been given everything up to its own reply.
+      stored.sessionSeen = stored.messages.length;
       stored.chat.updatedAt = finishedAt;
 
       try {
@@ -623,8 +837,7 @@ export function createLocalAgentChats({
 
   return {
     start: async (projectId, input) => {
-      const content = readContent(input);
-
+      const message = readMessage(projectId, input);
       const choice = parseLocalModelId(input.modelId);
 
       if (!choice || typeof input.modelId !== 'string') {
@@ -642,32 +855,44 @@ export function createLocalAgentChats({
           id: `local-${randomUUID()}`,
           lastMessageAt: null,
           modelId: input.modelId,
-          title: titleOf(content),
+          title: titleOf(message.content || attachmentsSummary(message.attachments)),
           updatedAt: at,
         },
         messages: [],
       };
-      const turn = await exclusively(stored.chat.id, () => runTurn(projectId, stored, content));
+      const turn = await exclusively(stored.chat.id, () => runTurn(projectId, stored, message));
 
       return { chat: stored.chat, turn };
     },
     send: (projectId, chatId, input) => {
-      const content = readContent(input);
+      const message = readMessage(projectId, input);
 
       return exclusively(chatId, async () => {
-        const stored = await load(projectId, chatId);
+        const choice = parseLocalModelId(input.modelId);
+        const history = readHistory(input.history);
+        const stored = (await load(projectId, chatId)) ?? adopt(chatId, choice, history, input.title);
 
         if (!stored) {
           return null;
         }
 
-        // The person can pick another model or effort of the same agent between messages. The agent itself
-        // stays: its program holds the conversation.
-        if (typeof input.modelId === 'string' && parseLocalModelId(input.modelId)?.agentId === stored.agentId) {
+        // What Flexkit has of this chat and this computer does not: turns a cloud model wrote.
+        const known = new Set(stored.messages.map((message) => message.id));
+
+        stored.messages.push(...history.filter((message) => !known.has(message.id)));
+
+        if (choice && typeof input.modelId === 'string') {
+          // Another agent starts its own session and is handed the conversation so far.
+          if (choice.agentId !== stored.agentId) {
+            stored.agentId = choice.agentId;
+            stored.sessionId = null;
+            stored.sessionSeen = 0;
+          }
+
           stored.chat.modelId = input.modelId;
         }
 
-        return runTurn(projectId, stored, content);
+        return runTurn(projectId, stored, message);
       });
     },
     list: async (projectId) => {
@@ -721,6 +946,7 @@ export function createLocalAgentChats({
 
       runs.delete(chatId);
       await rm(fileOf(projectId, chatId), { force: true });
+      await rm(join(workspaceDir(projectId), ATTACHMENTS_FOLDER, chatId), { force: true, recursive: true });
 
       return { success: true };
     },
@@ -734,9 +960,18 @@ export function createLocalAgentChats({
         return null;
       }
 
+      const attached = (asked.parts ?? [])
+        .filter((part): part is FilePart => part.type === 'file')
+        .map(({ type: _type, ...attachment }) => attachment);
+
       return {
         modelId: reply.modelId ?? stored.chat.modelId,
-        userMessage: { id: asked.id, content: asked.textContent, createdAt: asked.createdAt },
+        userMessage: {
+          id: asked.id,
+          content: asked.textContent,
+          createdAt: asked.createdAt,
+          ...(attached.length > 0 ? { attachments: attached } : {}),
+        },
         assistantMessage: {
           parts: reply.parts ?? [],
           status: reply.status,

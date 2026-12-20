@@ -19,7 +19,7 @@ import {
 } from '../../../ui';
 import { fetcher, paths, type ApiClient } from '../api';
 import { hasLocalAgents, isLocalChatId, localAgentPaths } from '../local-agents/api';
-import { mergeChatHistories, openableChatId } from '../local-agents/history';
+import { mergeChatHistories, openableChatId, platformChatId } from '../local-agents/history';
 import { useProjectApi } from '../replay';
 import type { AgentChat, AgentChatDetail, AgentChatSearchResult, AgentChatsList } from '../types';
 
@@ -319,7 +319,9 @@ export function AgentChatsSection({ query }: { query: string }): JSX.Element | n
 
   function openChat(chatId: string): void {
     // A chat this computer has opens as the local chat, so its agent can go on with it.
-    navigate(`agent/chats/${openableChatId(chatId, localChats)}`);
+    const listed = chats.find((chat) => platformChatId(chat.id) === platformChatId(chatId));
+
+    navigate(`agent/chats/${listed?.id ?? openableChatId(chatId, localChats)}`);
   }
 
   function refresh(): void {

@@ -8,6 +8,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { filesNote } from './attachments.ts';
 import { computerNote, MCP_SERVER_NAME, RELAY_KEY_ENV, runTurnProcess, shownPath } from './driver.ts';
 import type { AgentDriver, ChatChunk, McpAccess, TurnTranslator } from './driver.ts';
 import { LOCAL_SERVER_NAME, NOT_FETCHED, PERMISSION_TOOL } from './local-actions.ts';
@@ -52,6 +53,7 @@ export function claudeCodeArgs({
   resume,
   mcp = null,
   folders = [],
+  hasFiles = false,
   model = null,
   effort = null,
 }: {
@@ -59,6 +61,8 @@ export function claudeCodeArgs({
   resume: boolean;
   mcp?: McpAccess | null;
   folders?: string[];
+  /** The message has attached files in the folder the turn runs in: Claude Code opens them with Read. */
+  hasFiles?: boolean;
   /** The person's pick, as Claude Code names it; null for its own default. */
   model?: string | null;
   effort?: string | null;
@@ -119,9 +123,12 @@ export function claudeCodeArgs({
           ...(actionsUrl === null ? [] : ['--settings', JSON.stringify({ permissions: { ask: ['Bash'] } })]),
         ]),
     '--tools',
-    [...(folders.length === 0 ? [] : READING_TOOLS), ...webTools, ...(actionsUrl === null ? [] : ACTION_TOOLS)].join(
-      ','
-    ),
+    [
+      // Attached files are in the folder the turn runs in, which Claude Code reads without asking.
+      ...(folders.length > 0 ? READING_TOOLS : hasFiles ? ['Read'] : []),
+      ...webTools,
+      ...(actionsUrl === null ? [] : ACTION_TOOLS),
+    ].join(','),
     ...(folders.length === 0 ? [] : ['--add-dir', ...folders]),
     ...(note === null ? [] : ['--append-system-prompt', note]),
     ...(model ? ['--model', model] : []),
@@ -417,9 +424,18 @@ export function createClaudeCodeTranslator(sessionId: string, folders: string[] 
 
 export const claudeCodeDriver: AgentDriver = {
   actions: 'permission-prompt',
-  start: (input) => {
+  reads: ['image', 'pdf'],
+  start: (turn) => {
     // Claude Code lets the caller name a new session.
-    const sessionId = input.sessionId ?? randomUUID();
+    const sessionId = turn.sessionId ?? randomUUID();
+    const files = turn.files ?? [];
+    const input =
+      files.length === 0
+        ? turn
+        : {
+            ...turn,
+            prompt: `${filesNote(files, 'Open each one with your Read tool before you answer.')}\n\n${turn.prompt}`,
+          };
 
     return runTurnProcess({
       input,
@@ -428,6 +444,7 @@ export const claudeCodeDriver: AgentDriver = {
         resume: input.sessionId !== null,
         mcp: input.mcp,
         folders: input.folders,
+        hasFiles: files.length > 0,
         model: input.model,
         effort: input.effort,
       }),

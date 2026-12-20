@@ -540,7 +540,10 @@ export function createCodexSession({
   write,
   onEnd,
 }: {
-  input: Pick<TurnInput, 'cwd' | 'sessionId' | 'prompt' | 'folders' | 'approve' | 'onChunk' | 'model' | 'effort'>;
+  input: Pick<
+    TurnInput,
+    'cwd' | 'sessionId' | 'prompt' | 'files' | 'folders' | 'approve' | 'onChunk' | 'model' | 'effort'
+  >;
   write: (message: { [key: string]: unknown }) => void;
   onEnd: () => void;
 }): CodexSession {
@@ -638,7 +641,13 @@ export function createCodexSession({
 
       request('turn', 'turn/start', {
         threadId,
-        input: [{ type: 'text', text: input.prompt }],
+        // An attached image goes to Codex as a file on this computer, next to the message.
+        input: [
+          ...(input.files ?? [])
+            .filter((file) => file.kind === 'image')
+            .map((file) => ({ type: 'localImage', path: file.path })),
+          { type: 'text', text: input.prompt },
+        ],
         // The person's pick for this turn; without one Codex keeps its own default.
         ...(input.model ? { model: input.model } : {}),
         ...(input.model && input.effort ? { effort: input.effort } : {}),
@@ -811,5 +820,7 @@ function startCodexTurn(input: TurnInput): RunningTurn {
 
 export const codexDriver: AgentDriver = {
   actions: 'command',
+  // Codex takes an image next to the message. It has no way to open a PDF here.
+  reads: ['image'],
   start: startCodexTurn,
 };

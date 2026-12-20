@@ -102,14 +102,20 @@ import {
 import { mergeChatDetail, sortChatMessages } from './chat-history';
 import { useConfig } from '../../../core/config/config-context';
 import { cn } from '../../../ui/lib/utils';
-import { describeLocalReply, openableChatId } from '../local-agents/history';
+import {
+  chatSendTarget,
+  describeLocalReply,
+  isSavedCopyCurrent,
+  openableChatId,
+  platformChatId,
+  prefersLocalCopy,
+} from '../local-agents/history';
 import { ModelPicker } from '../model-picker';
 import {
   getLocalAgentModels,
   hasLocalAgents,
   isLocalChatId,
-  isModelOfLocalAgent,
-  localAgentOfModelId,
+  isLocalModelId,
   localAgentPaths,
   type LocalAgentsResponse,
 } from '../local-agents/api';
@@ -187,6 +193,14 @@ function createFallbackChatDetail(chatId: string, modelId: string | null, timest
     pendingApproval: null,
   };
 }
+
+/**
+ * The model pick to keep when a chat opens under its other id, which shows the
+ * page anew (see the Create Image send). Outside the component for that reason.
+ */
+const keptSelection: { current: { chatId: string; effort: string | null; modelKey: string } | null } = {
+  current: null,
+};
 
 function getSeedBaseDetail(
   current: AgentChatDetail | undefined,
@@ -1382,40 +1396,44 @@ export function AgentChatPage(): JSX.Element {
     projectId && hasLocalAgents() ? localAgentPaths(projectId).agents() : null,
     fetcher
   );
-  // A chat this computer has is opened as the local chat, whichever id the address names: a link from the
-  // hosted Studio, or a search result, names the saved copy.
+  // A chat can be on this computer and on Flexkit at once. Which copy opens depends on who wrote last (see
+  // `prefersLocalCopy`), whichever id the address names: a link from the hosted Studio, or a search result,
+  // names the copy on Flexkit.
+  const localView = chatId !== undefined && isLocalChatId(chatId);
   const { data: localChatsData } = useSWR<{ chats: AgentChat[] }>(
-    projectId && chatId && !isLocalChatId(chatId) && hasLocalAgents() ? localAgentPaths(projectId).chats() : null,
+    projectId && chatId && hasLocalAgents() ? localAgentPaths(projectId).chats() : null,
     fetcher
   );
-  const localTwinId = chatId ? openableChatId(chatId, localChatsData?.chats) : null;
+  // The copy on Flexkit of the local chat that is open; a chat kept on this computer has none.
+  const { data: savedCopy } = useSWR<AgentChatDetail>(
+    projectId && chatId && localView ? paths(projectId).agentChat(platformChatId(chatId)) : null,
+    fetcher,
+    { shouldRetryOnError: false }
+  );
+  const savedChat = localView ? savedCopy?.chat : chatDetail?.chat;
+  // In a chat on Flexkit, wait for the chat itself before deciding: without it every local copy would win.
+  let viewId: string | null = null;
+
+  if (chatId && localView && chatDetail) {
+    // The open local chat is the freshest word on itself; the list may lag a turn behind.
+    viewId = prefersLocalCopy(chatDetail.chat, savedChat ?? null) ? chatId : platformChatId(chatId);
+  } else if (chatId && !localView && savedChat) {
+    viewId = openableChatId(chatId, localChatsData?.chats, savedChat);
+  }
 
   useEffect(() => {
-    if (chatId && localTwinId && localTwinId !== chatId) {
-      navigate(`${agentBase}/chats/${localTwinId}`, { replace: true });
+    if (chatId && viewId && viewId !== chatId) {
+      navigate(`${agentBase}/chats/${viewId}`, { replace: true });
     }
-  }, [agentBase, chatId, localTwinId, navigate]);
+  }, [agentBase, chatId, viewId, navigate]);
 
-  const localChatModelId = chatId && isLocalChatId(chatId) ? (chatDetail?.chat.modelId ?? null) : null;
-  // A chat stays where it began: a local chat offers its own agent's models,
-  // a platform chat the platform's models, and a new chat both.
-  const models = useMemo(() => {
-    const cloud = toolsData?.tools.models ?? [];
-    const local = getLocalAgentModels(localAgentsData?.agents);
-
-    if (!chatId) {
-      return [...cloud, ...local];
-    }
-
-    if (!isLocalChatId(chatId)) {
-      return cloud;
-    }
-
-    // The agent's program holds the conversation, so its model and effort can change but not the agent.
-    const agent = localChatModelId ? localAgentOfModelId(localChatModelId) : null;
-
-    return agent ? local.filter((model) => isModelOfLocalAgent(model, agent)) : local;
-  }, [chatId, localAgentsData, localChatModelId, toolsData]);
+  // Every chat offers the platform's models and, in the desktop app, the local agents: a chat continues
+  // where the picked model runs. A cloud model continues a local chat's copy on Flexkit, which is checked
+  // when the message is sent.
+  const models = useMemo(
+    () => [...(toolsData?.tools.models ?? []), ...getLocalAgentModels(localAgentsData?.agents)],
+    [localAgentsData, toolsData]
+  );
   const [selectedModelKey, setSelectedModelKey] = useState<string | null>(null);
   // Create Image stays on for the chat it was turned on in until the user turns it off.
   const [imageMode, setImageMode] = useState<AgentImageRequest | null>(null);
@@ -1450,7 +1468,11 @@ export function AgentChatPage(): JSX.Element {
   const awaitingChatModel = Boolean(chatId) && chatDetail === undefined;
   // A stored id the catalog no longer lists is kept as-is so the chat keeps sending it.
   const chatSelection = useMemo(
-    () => parseModelSelection(chatModelId, models) ?? (chatModelId ? { effort: null, modelKey: chatModelId } : null),
+    () =>
+      parseModelSelection(chatModelId, models) ??
+      // A local agent that is not on this computer (or the hosted Studio, which has none) is no pick at all:
+      // the chat goes on with the usual model.
+      (chatModelId && !isLocalModelId(chatModelId) ? { effort: null, modelKey: chatModelId } : null),
     [chatModelId, models]
   );
   // The API lists Auto first, so a new chat starts on Auto.
@@ -1476,9 +1498,13 @@ export function AgentChatPage(): JSX.Element {
   const modelPending = awaitingChatModel && !selectedModelKey;
 
   useEffect(() => {
+    // Kept for as long as this chat is open: the page may be shown anew more than once while it loads.
+    const kept = keptSelection.current?.chatId === chatId ? keptSelection.current : null;
+
+    keptSelection.current = kept;
     autoPickedOnModelIdRef.current = null;
-    setSelectedModelKey(null);
-    setSelectedEffort(null);
+    setSelectedModelKey(kept?.modelKey ?? null);
+    setSelectedEffort(kept?.effort ?? null);
     setSendError(null);
   }, [chatId]);
 
@@ -1505,6 +1531,7 @@ export function AgentChatPage(): JSX.Element {
   }
 
   function handleModelChange(nextModelKey: string): void {
+    keptSelection.current = null;
     autoPickedOnModelIdRef.current = nextModelKey === AUTO_MODEL_KEY ? chatModelId : null;
     setSelectedModelKey(nextModelKey);
     // The new model's default effort applies until the user picks one.
@@ -1731,19 +1758,53 @@ export function AgentChatPage(): JSX.Element {
     try {
       // A new chat is created and its first message sent by one request: the
       // second round trip (and its auth) used to cost about half a second.
-      const started = chatId
+      // The chat continues where the picked model runs: on Flexkit or on this computer.
+      // Images are made by Flexkit's image models, so a cloud model takes a Create Image message. The local
+      // agent stays picked for the message after it.
+      const imageByCloud = imageGeneration !== undefined && isLocalModelId(modelId);
+      const sendModelId = imageByCloud
+        ? formatModelSelection({ effort: null, modelKey: AUTO_MODEL_KEY }, models)
+        : modelId;
+      const target = chatId ? chatSendTarget(chatId, sendModelId) : null;
+
+      if (target?.moves === 'to-cloud') {
+        const saved = await fetcher<AgentChatDetail>(paths(chatProjectId).agentChat(target.chatId)).catch(() => null);
+
+        if (!isSavedCopyCurrent(chatDetail, saved)) {
+          throw new Error(
+            'A cloud model continues the copy of this chat on Flexkit, and that copy is not up to date. If you just sent a message, try again in a moment. If this project keeps local chats on this computer, pick a local agent.'
+          );
+        }
+      }
+
+      const started = target
         ? {
             chat: null,
-            turn: await chatApi.sendAgentChatMessage(chatId, { attachments, content: text, imageGeneration, modelId }),
+            turn: await chatApi.sendAgentChatMessage(target.chatId, {
+              attachments,
+              content: text,
+              imageGeneration,
+              modelId: sendModelId,
+              // A local agent is handed what was said so far, and the app keeps it with the chat.
+              ...(target.moves === 'to-local'
+                ? { history: chatDetail?.messages ?? [], title: chatDetail?.chat.title ?? null }
+                : {}),
+            }),
           }
-        : await chatApi.startAgentChat({ attachments, content: text, imageGeneration, modelId });
+        : await chatApi.startAgentChat({ attachments, content: text, imageGeneration, modelId: sendModelId });
       afterSend();
       const { chat, turn } = started;
 
       if (chat) {
         startedChatIdRef.current = chat.id;
       }
-      const targetChatId = chatId ?? chat!.id;
+      const targetChatId = target?.chatId ?? chat!.id;
+
+      // Before the seed below: it can already open the chat under its other id.
+      if (imageByCloud && targetChatId !== chatId && modelKey) {
+        // The chat opens under another id, which would reset the picker: the local agent stays picked.
+        keptSelection.current = { chatId: targetChatId, effort, modelKey };
+      }
 
       // Seed the confirmed turn without waiting for another network round trip.
       // Keep a local overlay so an in-flight GET that started before POST cannot
@@ -1757,14 +1818,28 @@ export function AgentChatPage(): JSX.Element {
               chat,
               rawChatDetail,
               targetChatId,
-              modelId,
+              sendModelId,
               turn.userMessage.createdAt
             ),
             turn
           );
-          seededDetailRef.current[targetChatId] = next;
+          // A chat that moved is opened under its other id: it says at once who writes now, so the page
+          // does not go back to the copy it came from.
+          const seeded = target?.moves
+            ? {
+                ...next,
+                chat: {
+                  ...next.chat,
+                  id: targetChatId,
+                  lastMessageAt: turn.userMessage.createdAt,
+                  modelId: sendModelId,
+                },
+              }
+            : next;
 
-          return next;
+          seededDetailRef.current[targetChatId] = seeded;
+
+          return seeded;
         },
         { revalidate: false }
       );
@@ -1772,6 +1847,10 @@ export function AgentChatPage(): JSX.Element {
       // never left without a chat or a pending turn between the two updates.
       if (chat) {
         navigate(`${agentBase}/chats/${chat.id}`);
+      } else if (target?.moves) {
+        // The list of chats on this computer has a new or newer entry.
+        void globalMutate(localAgentPaths(chatProjectId).chats());
+        navigate(`${agentBase}/chats/${targetChatId}`, { replace: true });
       }
 
       setPendingMessage(null);
@@ -1926,7 +2005,9 @@ export function AgentChatPage(): JSX.Element {
                     turnInProgress
                       ? 'Add context or steer the agent...'
                       : imageMode
-                        ? getImageModePlaceholder(imageMode)
+                        ? isLocalModelId(modelId)
+                          ? 'Describe the image. A cloud model on Flexkit creates it...'
+                          : getImageModePlaceholder(imageMode)
                         : `Ask Flexkit anything about ${projectName}...`
                   }
                 />

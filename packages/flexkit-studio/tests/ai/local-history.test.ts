@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { LocalAgent } from '../../src/apps/ai/local-agents/api';
 import {
+  chatSendTarget,
   describeLocalReply,
+  isSavedCopyCurrent,
+  prefersLocalCopy,
   mergeChatHistories,
   openableChatId,
   platformChatId,
@@ -77,4 +80,61 @@ test('a reply says which local agent wrote it and where', () => {
   );
   assert.equal(describeLocalReply('openai/gpt-6.2-sol:low', [codex], true), null);
   assert.equal(describeLocalReply(null, [codex], true), null);
+});
+
+test('a chat in both places opens as the copy whose model wrote last', () => {
+  const local = chat(`local-${A}`, '2026-12-20T10:00:00Z');
+
+  // A local agent wrote last and the turn is saved.
+  assert.equal(
+    prefersLocalCopy(local, chat(A, '2026-12-20T10:00:00.001Z', 'x', 'local-agent/codex/gpt-6.3-astra:high')),
+    true
+  );
+  // A cloud model continued it afterwards.
+  assert.equal(prefersLocalCopy(local, chat(A, '2026-12-20T11:00:00Z', 'x', 'openai/gpt-6.2-sol:low')), false);
+  // A local turn after that, not saved yet.
+  assert.equal(
+    prefersLocalCopy(
+      chat(`local-${A}`, '2026-12-20T12:00:00Z'),
+      chat(A, '2026-12-20T11:00:00Z', 'x', 'openai/gpt-6.2-sol:low')
+    ),
+    true
+  );
+  // Kept on this computer.
+  assert.equal(prefersLocalCopy(local, null), true);
+
+  const cloudNewer = chat(A, '2026-12-20T11:00:00Z', 'x', 'openai/gpt-6.2-sol:low');
+
+  assert.equal(openableChatId(`local-${A}`, [local], cloudNewer), A);
+  assert.equal(openableChatId(A, [local], cloudNewer), A);
+  assert.deepEqual(
+    mergeChatHistories([cloudNewer], [local], false).map((entry) => entry.id),
+    [A]
+  );
+});
+
+test('a message goes where the picked model runs', () => {
+  assert.deepEqual(chatSendTarget(`local-${A}`, 'openai/gpt-6.2-sol:low'), { chatId: A, moves: 'to-cloud' });
+  assert.deepEqual(chatSendTarget(`local-${A}`, 'auto'), { chatId: A, moves: 'to-cloud' });
+  assert.deepEqual(chatSendTarget(A, 'local-agent/codex'), { chatId: `local-${A}`, moves: 'to-local' });
+  assert.deepEqual(chatSendTarget(A, 'auto'), { chatId: A, moves: null });
+  assert.deepEqual(chatSendTarget(`local-${A}`, 'local-agent/claude-code/opus:low'), {
+    chatId: `local-${A}`,
+    moves: null,
+  });
+  assert.deepEqual(chatSendTarget(`local-${A}`, null), { chatId: `local-${A}`, moves: null });
+});
+
+test('a cloud model can continue a local chat only once Flexkit has its latest message', () => {
+  const here = {
+    messages: [
+      { id: 'm1', status: 'complete' },
+      { id: 'm2', status: 'complete' },
+    ],
+  };
+
+  assert.equal(isSavedCopyCurrent(here, { messages: [{ id: 'm1' }, { id: 'm2' }] }), true);
+  assert.equal(isSavedCopyCurrent(here, { messages: [{ id: 'm1' }] }), false);
+  assert.equal(isSavedCopyCurrent(here, null), false);
+  assert.equal(isSavedCopyCurrent(undefined, { messages: [] }), false);
 });

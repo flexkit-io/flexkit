@@ -8,7 +8,7 @@ import { createChatSync } from './chat-sync.ts';
 import type { ChatSync, LocalTurnBody } from './chat-sync.ts';
 import { createLocalAgentChats } from './chats.ts';
 import type { LocalAgentChats } from './chats.ts';
-import type { TurnInput } from './driver.ts';
+import type { AgentDriver, TurnInput } from './driver.ts';
 
 const CODEX = LOCAL_AGENTS[1]!;
 
@@ -62,26 +62,28 @@ async function withSync(
       return Response.json({ status: 'saved' }, { status: platform.status });
     },
   });
+  const fakeDriver: AgentDriver = {
+    reads: ['image'],
+    start: (input) => {
+      turns.push(input);
+      input.onChunk({ type: 'text-start', id: 't' });
+      input.onChunk({ type: 'text-delta', id: 't', delta: `Reply to ${input.prompt.split('\n').pop() ?? ''}` });
+      input.onChunk({ type: 'text-end', id: 't' });
+
+      return {
+        done: Promise.resolve({ status: 'complete', error: null, sessionId: `session-${turns.length.toString()}` }),
+        interrupt: () => undefined,
+      };
+    },
+  };
   const chats: LocalAgentChats = createLocalAgentChats({
     dir: join(dir, 'chats'),
     workspaceDir: (projectId) => join(dir, 'workspaces', projectId),
     launch: () => Promise.resolve({ definition: CODEX, path: '/bin/true', searchPath: '/usr/bin', env: {} }),
-    drivers: {
-      codex: {
-        start: (input) => {
-          turns.push(input);
-          input.onChunk({ type: 'text-start', id: 't' });
-          input.onChunk({ type: 'text-delta', id: 't', delta: `Reply to ${input.prompt}` });
-          input.onChunk({ type: 'text-end', id: 't' });
-
-          return {
-            done: Promise.resolve({ status: 'complete', error: null, sessionId: 'thread-1' }),
-            interrupt: () => undefined,
-          };
-        },
-      },
-    },
+    drivers: { codex: fakeDriver, 'claude-code': fakeDriver },
     env: { PATH: '/usr/bin' },
+    download: (url) =>
+      url.includes('gone') ? Promise.reject(new Error('404')) : Promise.resolve(Buffer.from(`bytes of ${url}`)),
     onTurnSaved: (projectId, chatId, turnId) => {
       saves.push(sync.enqueue(projectId, chatId, turnId));
     },
@@ -151,42 +153,142 @@ test('a finished turn is saved to Flexkit under the chat and turn ids, with the 
   });
 });
 
-test('the next message can pick another model or effort of the same agent, never another agent', async () => {
+test('the next message can pick another model, effort or agent; a new agent is handed the conversation', async () => {
   await withSync(async ({ chats, sent, turns, finished }) => {
     const { chat } = await chats.start('project1', { content: 'one', modelId: 'local-agent/codex' });
 
     await finished();
-    assert.deepEqual([turns[0]?.model, turns[0]?.effort], [null, null]);
+    assert.deepEqual([turns[0]?.model, turns[0]?.effort, turns[0]?.sessionId], [null, null, null]);
 
     await chats.send('project1', chat.id, { content: 'two', modelId: 'local-agent/codex/gpt-6.2-sol:low' });
     await finished();
-    await chats.send('project1', chat.id, { content: 'three', modelId: 'local-agent/claude-code/opus:max' });
+    // Not a model id: the chat keeps what it had.
+    await chats.send('project1', chat.id, { content: 'three', modelId: 'local-agent/codex/--yolo' });
     await finished();
-    await chats.send('project1', chat.id, { content: 'four', modelId: 'local-agent/codex/--yolo' });
-    await finished();
-
     assert.deepEqual(
-      turns.map((turn) => [turn.model, turn.effort]),
+      turns.map((turn) => [turn.model, turn.effort, turn.prompt]),
       [
-        [null, null],
-        ['gpt-6.2-sol', 'low'],
-        ['gpt-6.2-sol', 'low'],
-        ['gpt-6.2-sol', 'low'],
+        [null, null, 'one'],
+        ['gpt-6.2-sol', 'low', 'two'],
+        ['gpt-6.2-sol', 'low', 'three'],
       ]
     );
+    assert.equal(turns[2]?.sessionId, 'session-2');
+
+    // Another agent begins its own session and is told what was said so far.
+    await chats.send('project1', chat.id, { content: 'four', modelId: 'local-agent/claude-code/opus:max' });
+    await finished();
+    assert.deepEqual([turns[3]?.model, turns[3]?.effort, turns[3]?.sessionId], ['opus', 'max', null]);
+    assert.match(turns[3]?.prompt ?? '', /went on without you/);
+    assert.match(turns[3]?.prompt ?? '', /The person:\n\none|The person:\none/);
+    assert.match(turns[3]?.prompt ?? '', /Another assistant:\nReply to three/);
+    assert.equal(turns[3]?.prompt.endsWith('four'), true);
+
+    // Its next turn needs no catching up.
+    await chats.send('project1', chat.id, { content: 'five' });
+    await finished();
+    assert.deepEqual([turns[4]?.prompt, turns[4]?.sessionId], ['five', 'session-4']);
     assert.deepEqual(
       sent.map((save) => save.body.modelId),
       [
         'local-agent/codex',
         'local-agent/codex/gpt-6.2-sol:low',
         'local-agent/codex/gpt-6.2-sol:low',
-        'local-agent/codex/gpt-6.2-sol:low',
+        'local-agent/claude-code/opus:max',
+        'local-agent/claude-code/opus:max',
       ]
     );
-    assert.equal((await chats.detail('project1', chat.id))?.chat.modelId, 'local-agent/codex/gpt-6.2-sol:low');
+    assert.equal(sent[3]?.body.userMessage.content, 'four');
   });
 });
 
+const CLOUD_ASKED = '11111111-1111-4111-8111-111111111111';
+const CLOUD_REPLY = '22222222-2222-4222-8222-222222222222';
+const cloudTurn = [
+  {
+    id: CLOUD_ASKED,
+    role: 'user',
+    status: 'complete',
+    createdAt: '2026-12-20T10:00:00.000Z',
+    textContent: 'How many products?',
+    parts: [{ type: 'text', text: 'How many products?' }],
+  },
+  {
+    id: CLOUD_REPLY,
+    role: 'assistant',
+    status: 'complete',
+    createdAt: '2026-12-20T10:00:05.000Z',
+    textContent: 'There are 24.',
+    modelId: 'openai/gpt-6.2-sol:low',
+    parts: [{ type: 'text', text: 'There are 24.' }],
+  },
+];
+
+test('a chat that began on Flexkit continues here whole, and only the local turn is saved back', async () => {
+  await withSync(async ({ chats, sent, turns, finished }) => {
+    const id = 'local-33333333-3333-4333-8333-333333333333';
+
+    // Without its history, or with an id that is not a chat's, there is nothing to continue.
+    assert.equal(await chats.send('project1', id, { content: 'x', modelId: 'local-agent/codex' }), null);
+    assert.equal(
+      await chats.send('project1', 'local-../x', { content: 'x', modelId: 'local-agent/codex', history: cloudTurn }),
+      null
+    );
+    assert.equal(await chats.send('project1', id, { content: 'x', modelId: 'auto', history: cloudTurn }), null);
+
+    const turn = await chats.send('project1', id, {
+      content: 'And customers?',
+      modelId: 'local-agent/codex/gpt-6.3-astra:high',
+      history: [
+        ...cloudTurn,
+        { id: 'not-an-id', role: 'user', status: 'complete', createdAt: 'x', textContent: 'junk' },
+      ],
+      title: 'Counts',
+    });
+
+    await finished();
+    assert.ok(turn);
+    assert.match(turns[0]?.prompt ?? '', /The person:\nHow many products\?/);
+    assert.match(turns[0]?.prompt ?? '', /Another assistant:\nThere are 24\./);
+
+    const detail = await chats.detail('project1', id);
+
+    assert.equal(detail?.chat.title, 'Counts');
+    assert.equal(detail?.chat.modelId, 'local-agent/codex/gpt-6.3-astra:high');
+    assert.deepEqual(
+      detail?.messages.map((message) => [message.role, message.textContent, message.modelId ?? null]),
+      [
+        ['user', 'How many products?', null],
+        ['assistant', 'There are 24.', 'openai/gpt-6.2-sol:low'],
+        ['user', 'And customers?', null],
+        ['assistant', 'Reply to And customers?', 'local-agent/codex/gpt-6.3-astra:high'],
+      ]
+    );
+    // Flexkit already has the first two: only the turn that ran here goes back.
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0]?.body.userMessage.content, 'And customers?');
+    assert.equal(sent[0]?.url.includes('/chats/33333333-3333-4333-8333-333333333333/local-turns/'), true);
+
+    // A cloud turn made later arrives with the next message; what is already here is not added twice.
+    await chats.send('project1', id, {
+      content: 'Thanks',
+      history: [
+        ...cloudTurn,
+        {
+          id: '44444444-4444-4444-8444-444444444444',
+          role: 'assistant',
+          status: 'complete',
+          createdAt: '2026-12-20T11:00:00.000Z',
+          textContent: 'A cloud reply in between.',
+        },
+      ],
+    });
+    await finished();
+    assert.equal((await chats.detail('project1', id))?.messages.length, 7);
+    assert.match(turns[1]?.prompt ?? '', /Another assistant:\nA cloud reply in between\./);
+    assert.doesNotMatch(turns[1]?.prompt ?? '', /How many products/);
+  });
+});
 test('a turn that cannot be saved now waits on disk and goes later, in order', async () => {
   await withSync(async ({ chats, sync, sent, platform, finished, queued }) => {
     platform.status = 503;
@@ -310,5 +412,72 @@ test('a chat can be renamed and deleted; a deleted chat has nothing left to save
     await sync.resume();
     assert.deepEqual(sent, []);
     assert.deepEqual(await queued('project1'), []);
+  });
+});
+
+const STORE = 'https://abc123.public.blob.vercel-storage.com/project1/chat-uploads/user-1';
+
+test('attached files reach the agent, stay with the message, and are saved to Flexkit with it', async () => {
+  await withSync(async ({ chats, sent, turns, finished }) => {
+    const image = { filename: 'shot one.png', mediaType: 'image/png', sizeBytes: 10, url: `${STORE}/a.png` };
+    const notes = { filename: 'notes.txt', mediaType: 'text/plain', sizeBytes: 5, url: `${STORE}/n.txt` };
+    const { chat } = await chats.start('project1', {
+      content: 'What is this?',
+      modelId: 'local-agent/codex',
+      attachments: [image, notes],
+    });
+
+    await finished();
+
+    // The image is a file in the turn's folder; the text file is in the message itself.
+    assert.equal(turns[0]?.files?.length, 1);
+    assert.equal(turns[0]?.files?.[0]?.kind, 'image');
+    assert.match(
+      turns[0]?.files?.[0]?.path ?? '',
+      /workspaces\/project1\/attachments\/local-[0-9a-f-]+\/[0-9a-f-]+\/1-shot-one\.png$/
+    );
+    assert.equal(await readFile(turns[0]?.files?.[0]?.path ?? '', 'utf8'), `bytes of ${STORE}/a.png`);
+    assert.match(turns[0]?.prompt ?? '', /\[Attached file "notes\.txt" \(text\/plain\):\]\nbytes of .*n\.txt/);
+    assert.equal(turns[0]?.prompt.endsWith('What is this?'), true);
+
+    const detail = await chats.detail('project1', chat.id);
+
+    assert.deepEqual(
+      detail?.messages[0]?.parts?.map((part) => part.type),
+      ['file', 'file', 'text']
+    );
+    assert.equal(detail?.messages[0]?.textContent, 'What is this?');
+    assert.deepEqual(sent[0]?.body.userMessage.attachments, [{ ...image, filename: 'shot-one.png' }, notes]);
+
+    // Files alone are a message too.
+    await chats.send('project1', chat.id, { content: '', attachments: [image] });
+    await finished();
+    assert.equal((await chats.detail('project1', chat.id))?.messages[2]?.textContent, 'Attached: shot-one.png');
+    assert.equal(turns[1]?.prompt, 'See the attached files.');
+
+    // Refused before anything is kept: a kind the agent cannot open, a file that is gone, a file from elsewhere.
+    const count = (await chats.detail('project1', chat.id))?.messages.length;
+    const pdf = { filename: 'a.pdf', mediaType: 'application/pdf', sizeBytes: 5, url: `${STORE}/a.pdf` };
+
+    await assert.rejects(
+      chats.send('project1', chat.id, { content: 'x', attachments: [pdf] }),
+      /cannot read PDF files/
+    );
+    await assert.rejects(
+      chats.send('project1', chat.id, { content: 'x', attachments: [{ ...image, url: `${STORE}/gone.png` }] }),
+      /could not be fetched/
+    );
+    assert.throws(
+      () =>
+        chats.send('project1', chat.id, { content: 'x', attachments: [{ ...image, url: 'https://evil.test/a.png' }] }),
+      /could not be verified/
+    );
+    assert.equal((await chats.detail('project1', chat.id))?.messages.length, count);
+
+    // Deleting the chat takes its files with it.
+    const kept = turns[0]?.files?.[0]?.path ?? '';
+
+    await chats.remove('project1', chat.id);
+    await assert.rejects(readFile(kept), /ENOENT/);
   });
 });

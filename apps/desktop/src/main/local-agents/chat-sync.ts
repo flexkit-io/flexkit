@@ -15,11 +15,12 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { ChatAttachment } from './attachments.ts';
 
 /** What the platform is sent for one turn (`PUT …/agent/chats/<chat>/local-turns/<turn>`). */
 export interface LocalTurnBody {
   modelId: string;
-  userMessage: { id: string; content: string; createdAt: string };
+  userMessage: { id: string; content: string; createdAt: string; attachments?: ChatAttachment[] };
   assistantMessage: { parts: unknown[]; status: 'complete' | 'failed'; error?: string; createdAt: string };
 }
 

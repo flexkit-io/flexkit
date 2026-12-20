@@ -299,7 +299,7 @@ test('chat routes mirror the cloud chat API', async () => {
   assert.equal(
     (
       await send(handle, '/chats', 'POST', {
-        message: { content: 'hi', attachments: [{ url: 'x' }] },
+        message: { content: 'hi', imageGeneration: { aspectRatio: '1:1' } },
         modelId: 'local-agent/claude-code',
       })
     ).status,

@@ -9,6 +9,7 @@
 
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import type { FileKind, TurnFile } from './attachments.ts';
 import type { LocalActionStyle } from './local-actions.ts';
 import type { ApprovalAnswer, ApprovalRequest } from './relay.ts';
 
@@ -134,6 +135,11 @@ export interface TurnInput {
    */
   model?: string | null;
   effort?: string | null;
+  /**
+   * Images and PDFs the person attached to this message, fetched into the
+   * folder the turn runs in. Text files are part of the prompt already.
+   */
+  files?: TurnFile[];
   /** The folders the person lets the agent read; empty for none. The agent cannot change them. */
   folders: string[];
   /** The relay through which the agent reaches Flexkit's tools; null to run without them. */
@@ -156,6 +162,8 @@ export interface RunningTurn {
 
 export interface AgentDriver {
   start: (input: TurnInput) => RunningTurn;
+  /** The kinds of attached file the program can open, besides text (which is put into the message). */
+  reads?: readonly Exclude<FileKind, 'text'>[];
   /** How this agent gets to change files and run commands; absent when it cannot yet. */
   actions?: LocalActionStyle;
 }

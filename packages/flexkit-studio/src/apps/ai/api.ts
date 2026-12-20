@@ -58,6 +58,13 @@ export interface SendAgentChatMessageInput {
   /** Create Image is on: the turn starts by creating an image with these options. */
   imageGeneration?: AgentImageRequest;
   modelId?: string | null;
+  /**
+   * For the desktop app only, when a chat on Flexkit continues with a local
+   * agent: the chat's messages so far, which the app adds to its own copy
+   * and hands to the agent, and the chat's title.
+   */
+  history?: AgentChatMessage[];
+  title?: string | null;
 }
 
 /** A new chat and its first turn, started by one request. */

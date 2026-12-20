@@ -96,19 +96,22 @@ function agentChange(change: () => Promise<LocalAgentStatus | null>): Promise<Re
  * - `GET /chats/<id>`: the chat and its messages (`?view=status` for the short form the page polls).
  * - `PATCH /chats/<id>` with `{ title }`: renames the chat. `DELETE /chats/<id>`: stops its turn and deletes it
  *   from this computer. The copy on Flexkit is the Studio's to rename or delete.
- * - `POST /chats/<id>/messages` (or `/follow-ups`) with `{ content, modelId? }`: the next turn, with another
- *   model or effort of the same agent when one is named.
+ * - `POST /chats/<id>/messages` (or `/follow-ups`) with `{ content, modelId?, history?, title? }`: the next
+ *   turn, with another model, effort or agent when one is named. `history` is the chat as Flexkit has it: its
+ *   messages that are not here yet are added, and a chat that is not here at all is created from it.
  * - `GET /chats/<id>/stream?workflowRunId=&startIndex=`: the turn's stream.
  * - `POST /chats/<id>/stop`: stops the running turn.
  * - `POST /chats/<id>/approvals/<approvalId>` with `{ decision: 'approve' | 'decline' }`: the person's answer to a
  *   change the agent is waiting to make.
  */
-/** A message with files or an image request: local agents take text only for now. */
+/**
+ * A message with an image request. Images are made by Flexkit's image models,
+ * so the Studio sends such a message to a cloud model; one that still gets
+ * here is refused.
+ */
 function unsupported(message: { [key: string]: unknown } | null): Response | null {
-  const hasFiles = Array.isArray(message?.attachments) && message.attachments.length > 0;
-
-  return hasFiles || (message?.imageGeneration !== undefined && message.imageGeneration !== null)
-    ? json({ error: 'Local agents cannot take attachments or create images yet.' }, 409)
+  return message?.imageGeneration !== undefined && message.imageGeneration !== null
+    ? json({ error: 'Local agents cannot create images. Pick a cloud model for this message.' }, 409)
     : null;
 }
 
@@ -154,7 +157,7 @@ async function handleChats(
     return (
       unsupported(message) ??
       answer(
-        () => chats.start(projectId, { content, modelId: body?.modelId }),
+        () => chats.start(projectId, { content, modelId: body?.modelId, attachments: message?.attachments }),
         (started) => started
       )
     );
@@ -228,7 +231,14 @@ async function handleChats(
   return (
     unsupported(body) ??
     answer(
-      () => chats.send(projectId, id, { content: body?.content, modelId: body?.modelId }),
+      () =>
+        chats.send(projectId, id, {
+          content: body?.content,
+          modelId: body?.modelId,
+          attachments: body?.attachments,
+          history: body?.history,
+          title: body?.title,
+        }),
       (turn) => (action === 'follow-ups' ? { turn } : turn)
     )
   );
