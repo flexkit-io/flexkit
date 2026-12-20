@@ -23,6 +23,7 @@
  * under the same key: see `local-actions.ts`.
  */
 
+import type { CommandSummary } from './command-summary.ts';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
@@ -50,6 +51,8 @@ export interface ApprovalRequest {
   tool: string;
   /** The server's own description of the change. */
   message: string;
+  /** For a shell command: what it will do, worked out by the app from the command's text. */
+  command?: CommandSummary;
 }
 
 /**

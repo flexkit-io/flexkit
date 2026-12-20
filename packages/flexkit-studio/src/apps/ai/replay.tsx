@@ -25,6 +25,7 @@ import {
   SendIcon,
   ShieldCheckIcon,
   ShieldIcon,
+  TriangleAlertIcon,
   XCircleIcon,
   XIcon,
 } from 'lucide-react';
@@ -33,7 +34,7 @@ import { getDesktop } from '../../core/desktop';
 import { Link } from 'react-router-dom';
 import { Button, MessageResponse, Sources, SourcesContent, SourcesTrigger } from '../../ui';
 import { decideLocalApproval } from './local-agents/api';
-import type { LocalApprovalData, LocalWebData } from './local-agents/api';
+import type { LocalApprovalData, LocalCommandSummary, LocalWebData } from './local-agents/api';
 import useSWR from 'swr';
 import { createApiClient, fetcher, paths } from './api';
 import { ApprovalCard } from './approval-card';
@@ -1571,6 +1572,7 @@ function LocalApprovalPart({ data }: { data: LocalApprovalData }): JSX.Element {
   const [sending, setSending] = useState<'approve' | 'decline' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const isPending = data.status === 'pending';
+  const command = readLocalCommand(data.command);
 
   function decide(decision: 'approve' | 'decline'): void {
     if (!projectId || sending) {
@@ -1593,7 +1595,11 @@ function LocalApprovalPart({ data }: { data: LocalApprovalData }): JSX.Element {
         Approval request
         {isPending ? <LoaderCircle className="fk:ml-1 fk:size-3.5 fk:animate-spin" /> : null}
       </ToolHeader>
-      <p className="fk:mt-2 fk:whitespace-pre-wrap fk:text-xs">{data.message}</p>
+      {command ? (
+        <LocalCommandDetails command={command} />
+      ) : (
+        <p className="fk:mt-2 fk:whitespace-pre-wrap fk:text-xs">{data.message}</p>
+      )}
       {data.status === 'pending' ? (
         <div className="fk:mt-3 fk:flex fk:gap-2">
           <Button disabled={sending !== null} onClick={() => decide('approve')} size="sm">
@@ -1608,6 +1614,77 @@ function LocalApprovalPart({ data }: { data: LocalApprovalData }): JSX.Element {
       )}
       {error ? <p className="fk:mt-2 fk:text-xs fk:text-destructive">{error}</p> : null}
     </ToolMessage>
+  );
+}
+
+/** The command summary of an approval, when it has the shape this Studio shows. */
+function readLocalCommand(value: unknown): LocalCommandSummary | null {
+  if (typeof value !== 'object' || value === null) {
+    return null;
+  }
+
+  const { cwd, steps, text, warnings } = value as { [key: string]: unknown };
+  const lines = (list: unknown): string[] =>
+    Array.isArray(list) ? list.filter((line): line is string => typeof line === 'string') : [];
+
+  return typeof text === 'string' && text
+    ? { cwd: typeof cwd === 'string' ? cwd : null, steps: lines(steps), text, warnings: lines(warnings) }
+    : null;
+}
+
+/**
+ * A shell command a local agent wants to run: what each step does, what is
+ * worth a second look, and the command itself. The wording is the desktop
+ * app's reading of the command, not the agent's account of it.
+ */
+function LocalCommandDetails({ command }: { command: LocalCommandSummary }): JSX.Element {
+  return (
+    <div className="fk:mt-2 fk:space-y-3 fk:text-xs">
+      <p>Run this command on your computer?</p>
+      {command.steps.length > 0 ? (
+        <div>
+          <p className="fk:font-medium">What it does</p>
+          <ol className="fk:mt-1 fk:list-decimal fk:space-y-0.5 fk:pl-5">
+            {command.steps.map((step, index) => (
+              <li className="fk:break-words" key={index}>
+                {step}
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+      {command.warnings.length > 0 ? (
+        <div className="fk:rounded-md fk:border fk:border-destructive/40 fk:bg-destructive/5 fk:p-2">
+          <p className="fk:flex fk:items-center fk:gap-1.5 fk:font-medium fk:text-destructive">
+            <TriangleAlertIcon className="fk:size-3.5" />
+            Check before you approve
+          </p>
+          <ul className="fk:mt-1 fk:list-disc fk:space-y-0.5 fk:pl-5">
+            {command.warnings.map((warning, index) => (
+              <li className="fk:break-words" key={index}>
+                {warning}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      <div>
+        <p className="fk:font-medium">The command</p>
+        <pre className="fk:mt-1 fk:max-h-60 fk:overflow-auto fk:rounded-md fk:bg-muted fk:p-2 fk:font-mono fk:whitespace-pre-wrap fk:break-all">
+          {command.text}
+        </pre>
+      </div>
+      <p className="fk:text-muted-foreground">
+        {command.cwd ? (
+          <>
+            It runs in <span className="fk:break-all">{command.cwd}</span>, as you, with your access to files and the
+            network.
+          </>
+        ) : (
+          'It runs as you, with your access to files and the network.'
+        )}
+      </p>
+    </div>
   );
 }
 

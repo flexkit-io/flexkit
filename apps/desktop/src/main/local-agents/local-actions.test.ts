@@ -73,7 +73,14 @@ test("Claude Code's permission question is answered by the person, and its own t
 
     assert.equal(decided.behavior, behavior);
     assert.deepEqual(decided.updatedInput, answer === 'accept' ? input : undefined);
-    assert.deepEqual(asked, [{ tool: 'Bash', message: 'Run this command on your computer?\n\nflexkit --version' }]);
+    assert.deepEqual(asked, [
+      {
+        tool: 'Bash',
+        message: 'Run this command on your computer?\n\nflexkit --version',
+        // The app's own reading of the command goes with the question.
+        command: { text: 'flexkit --version', cwd: null, steps: ['Runs the program "flexkit"'], warnings: [] },
+      },
+    ]);
   }
 
   const { asked, ask } = asker('accept');
@@ -141,6 +148,9 @@ test('Codex runs a command through the app only after the person approves', asyn
 
     assert.equal(textOf(ran), `Exit code 0\nhello${dir}\n`);
     assert.equal(yes.asked[0]?.message, 'Run this command on your computer?\n\ncat note.txt && pwd');
+    // The card also says what the command does and where the app will run it.
+    assert.deepEqual(yes.asked[0]?.command?.steps, ["Shows a file's contents (cat)", 'Shows the current folder (pwd)']);
+    assert.equal(yes.asked[0]?.command?.cwd, dir);
     assert.equal((await local.call('run_command', { command: 'exit 3' })).isError, true);
     assert.equal((await local.call('write_file', { path: join(dir, 'x.txt'), content: 'x' })).isError, true);
     assert.equal((await local.call('run_command', { command: '  ' })).isError, true);

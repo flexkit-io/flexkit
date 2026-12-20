@@ -14,7 +14,9 @@
  *   sandbox allows; the app carries that out itself once the person approves.
  *
  * Either way the question shows exactly what will happen: the command as it
- * will run, or the file and its new text.
+ * will run, or the file and its new text. A command also comes with the
+ * app's own reading of it (`command-summary.ts`): what each step does, and
+ * what is worth a second look.
  */
 
 import { spawn } from 'node:child_process';
@@ -22,6 +24,7 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import { lstat, realpath } from 'node:fs/promises';
 import { BlockList, isIP } from 'node:net';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { summarizeCommand } from './command-summary.ts';
 import type { ApprovalAnswer, ApprovalRequest } from './relay.ts';
 
 /** How an agent gets to change files and run commands. */
@@ -282,6 +285,7 @@ export function createLocalActions({
   style,
   actions = true,
   cwd,
+  folders = [],
   env,
   shell = '/bin/sh',
   ask,
@@ -296,6 +300,8 @@ export function createLocalActions({
   actions?: boolean;
   /** Where an approved command runs. */
   cwd: string;
+  /** The folders the person shared, so the question can say when a command writes outside them. */
+  folders?: readonly string[];
   /** The environment an approved command gets. */
   env: NodeJS.ProcessEnv;
   shell?: string;
@@ -339,7 +345,13 @@ export function createLocalActions({
           return deny('The person has not allowed that here.');
         }
 
-        const answer = await ask({ tool, message: permissionQuestion(tool, input) }).catch(() => 'cancel' as const);
+        const command = tool === 'Bash' && isRecord(input) && typeof input.command === 'string' ? input.command : '';
+        const answer = await ask({
+          tool,
+          message: permissionQuestion(tool, input),
+          // Claude Code runs the command itself, so where it runs is not the app's to say.
+          ...(command ? { command: summarizeCommand(command, { folders }) } : {}),
+        }).catch(() => 'cancel' as const);
 
         return answer === 'accept'
           ? // The tool runs with exactly what the person saw.
@@ -368,7 +380,11 @@ export function createLocalActions({
 
       if (name === 'run_command' && typeof input.command === 'string' && input.command.trim()) {
         const { command } = input;
-        const answer = await ask({ tool: name, message: commandQuestion(command) }).catch(() => 'cancel' as const);
+        const answer = await ask({
+          tool: name,
+          message: commandQuestion(command),
+          command: summarizeCommand(command, { cwd, folders }),
+        }).catch(() => 'cancel' as const);
 
         return answer === 'accept' ? runCommand(command, { cwd, env, shell }) : refused(answer);
       }

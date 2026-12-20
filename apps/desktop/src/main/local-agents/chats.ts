@@ -402,6 +402,7 @@ export function createLocalAgentChats({
                   actions: acting,
                   // A command runs where the person's files are, or in the turn's own empty folder.
                   cwd: readable[0] ?? cwd,
+                  folders: readable,
                   // Without the relay key, which is the agent's alone.
                   env: environment,
                   shell: env.SHELL,
@@ -426,6 +427,8 @@ export function createLocalAgentChats({
             chatId: stored.chat.id,
             tool: request.tool,
             message: request.message,
+            // What a command will do, for a Studio that knows how to show it; an older one shows the message.
+            ...(request.command ? { command: request.command } : {}),
             status: 'pending',
           },
         };

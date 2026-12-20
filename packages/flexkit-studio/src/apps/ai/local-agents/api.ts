@@ -110,6 +110,20 @@ export interface LocalApprovalData {
   message: string;
   status: 'pending' | 'approved' | 'declined' | 'cancelled' | 'expired';
   tool: string;
+  /** For a shell command: the desktop app's own reading of it. Older desktop apps do not send it. */
+  command?: LocalCommandSummary;
+}
+
+/** What a shell command a local agent wants to run will do, worked out by the desktop app from its text. */
+export interface LocalCommandSummary {
+  /** The command exactly as it will run. */
+  text: string;
+  /** The folder it runs in, when the desktop app is the one running it. */
+  cwd?: string | null;
+  /** One line for each program the command runs, in order. */
+  steps: string[];
+  /** Things worth a second look before approving, the most serious first. */
+  warnings: string[];
 }
 
 /** What a local agent's reply sent to the web, as the desktop app records it (`data-local-web`). */
