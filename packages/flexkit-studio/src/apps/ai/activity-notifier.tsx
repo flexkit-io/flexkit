@@ -104,7 +104,9 @@ function runAsLeader(lockName: string, task: (_signal: AbortSignal) => void): ()
       task(controller.signal);
 
       // Hold the lock until this tab's notifier unmounts.
-      await new Promise<void>((resolve) => controller.signal.addEventListener('abort', () => resolve(), { once: true }));
+      await new Promise<void>((resolve) =>
+        controller.signal.addEventListener('abort', () => resolve(), { once: true })
+      );
     })
     .catch(() => undefined);
 
@@ -169,7 +171,11 @@ export function ActivityNotifier({ projectId }: { projectId: string }): null {
           return;
         }
 
-        const plan = planActivityNotifications({ mutedKinds: mutedKindsRef.current, newItems: summary.newItems, since });
+        const plan = planActivityNotifications({
+          mutedKinds: mutedKindsRef.current,
+          newItems: summary.newItems,
+          since,
+        });
 
         ({ since } = plan);
         writeWatermark(projectId, plan.since);

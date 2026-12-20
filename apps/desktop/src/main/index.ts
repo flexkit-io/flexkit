@@ -3,8 +3,25 @@ import { join } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron';
 import contextMenu from 'electron-context-menu';
 import { completeDesktopLogin, createFlexkitElectronHandler } from '@flexkit/studio/electron';
-import { APP_ORIGIN, APP_SCHEME, IPC, LOGIN_CALLBACK_HOST } from './constants';
+import { APP_ORIGIN, APP_SCHEME, IPC, LOCAL_AGENTS_PROTOCOL, LOGIN_CALLBACK_HOST } from './constants';
 import { getLaunchUrl, setupDeepLinks } from './deep-link';
+import { LOCAL_AGENTS } from './local-agents/catalog.ts';
+import { readUploadPlace } from './local-agents/attachments.ts';
+import { createChatSync } from './local-agents/chat-sync.ts';
+import { createLocalAgentChats } from './local-agents/chats.ts';
+import { claudeCodeDriver } from './local-agents/claude-code.ts';
+import { CLIENT_INFO, codexDriver } from './local-agents/codex.ts';
+import { defaultDetectDeps } from './local-agents/detect.ts';
+import { isLocalAgentsEnabled } from './local-agents/flag.ts';
+import { createLocalAgentFolders } from './local-agents/folders.ts';
+import { callToolWithApproval } from './local-agents/mcp-call.ts';
+import { agentEnv } from './local-agents/driver.ts';
+import { claudeModelsFromHelp, listClaudeModels, listCodexModels } from './local-agents/models.ts';
+import { createGrantExchange, createMcpRelay } from './local-agents/relay.ts';
+import { createLocalAgentHandler, matchLocalAgentPath, withLocalAgentRoutes } from './local-agents/routes.ts';
+import type { LocalAgentHandler } from './local-agents/routes.ts';
+import { createLocalAgentService } from './local-agents/service.ts';
+import { createLocalAgentSettingsStore } from './local-agents/settings.ts';
 import { clearLoginState, expectedLoginState, prepareExternalUrl } from './login-state';
 import { buildApplicationMenu } from './menu';
 import { setupPermissions } from './permissions';
@@ -30,7 +47,138 @@ if (__FLEXKIT_DOMAIN__ === 'flexkit.test') {
 }
 
 const sessionStore = createSessionStore();
-const handleApi = createFlexkitElectronHandler({ sessionStore });
+const handleBff = createFlexkitElectronHandler({ sessionStore });
+// Unreleased: without `FLEXKIT_LOCAL_AGENTS=1` the BFF is the whole API, as before.
+const localAgents = isLocalAgentsEnabled();
+/** Local agents: their settings and their chats. Built only when the feature is on. */
+function createLocalAgents(): { handle: LocalAgentHandler; shutdown: () => void } {
+  const root = join(app.getPath('userData'), 'local-agents');
+  const agents = createLocalAgentService({
+    definitions: LOCAL_AGENTS,
+    settings: createLocalAgentSettingsStore(
+      join(app.getPath('userData'), 'local-agents.json'),
+      LOCAL_AGENTS.map((agent) => agent.id)
+    ),
+    deps: defaultDetectDeps(),
+    // The program to run is picked in the system's own dialog, never named by the page.
+    homeDir: (definition) => join(root, `${definition.id}-home`),
+    // Each program is asked for its own models: Claude Code in its help, Codex through its app server.
+    models: {
+      'claude-code': async ({ path, env, run }) => {
+        const clean = agentEnv(env, env.PATH ?? '');
+        const listed = await listClaudeModels({ path, env: clean, cwd: app.getPath('temp') });
+
+        // An older Claude Code does not say: its short names from its help are offered instead.
+        return listed.length > 0
+          ? listed
+          : claudeModelsFromHelp((await run(path, ['--help'], { env: clean, timeoutMs: 10_000 })).stdout);
+      },
+      codex: ({ path, env }) => listCodexModels({ path, env, clientInfo: CLIENT_INFO }),
+    },
+    pickFile: async (agent) => {
+      const window = getWindow();
+      const options = {
+        title: `Choose the ${agent.name} program`,
+        message: `Choose the "${agent.command}" program`,
+        buttonLabel: 'Choose',
+        properties: ['openFile' as const, 'showHiddenFiles' as const],
+      };
+      const { canceled, filePaths } = await (window
+        ? dialog.showOpenDialog(window, options)
+        : dialog.showOpenDialog(options));
+
+      return canceled ? null : (filePaths[0] ?? null);
+    },
+  });
+  // The agent reaches Flexkit's tools through a relay that holds the app's own short-lived token.
+  const relay = createMcpRelay({
+    getGrant: createGrantExchange({
+      origin: `https://${__FLEXKIT_DOMAIN__ || 'flexkit.io'}`,
+      getSessionToken: async () => sessionStore.get(),
+    }),
+    // A change an agent asks for is put to the person in the chat; see the relay.
+    callTool: callToolWithApproval,
+  });
+  const folders = createLocalAgentFolders({
+    file: join(app.getPath('userData'), 'local-agent-folders.json'),
+    home: app.getPath('home'),
+    // The folder is picked in the system's own dialog, never named by the page.
+    pickFolder: async () => {
+      const window = getWindow();
+      const options = {
+        title: 'Choose a folder agents can read',
+        message: 'Local agents will be able to read the files in this folder',
+        buttonLabel: 'Choose',
+        properties: ['openDirectory' as const],
+      };
+      const { canceled, filePaths } = await (window
+        ? dialog.showOpenDialog(window, options)
+        : dialog.showOpenDialog(options));
+
+      return canceled ? null : (filePaths[0] ?? null);
+    },
+    confirmActions: async () => {
+      const window = getWindow();
+      const options = {
+        type: 'question' as const,
+        message: 'Let local agents ask to change files and run commands?',
+        detail:
+          'An agent will ask in the chat before each change or command, and you approve or decline it there. You can turn this off again in Local agents.',
+        buttons: ['Cancel', 'Allow'],
+        defaultId: 0,
+        cancelId: 0,
+      };
+      const { response } = await (window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options));
+
+      return response === 1;
+    },
+  });
+  // A finished turn is saved with the person's other chats, unless they keep the project's chats here.
+  const sync = createChatSync({
+    dir: join(root, 'chat-sync'),
+    request: handleBff,
+    getSessionToken: async () => sessionStore.get(),
+    readTurn: (projectId, chatId, turnId) => chats.turn(projectId, chatId, turnId),
+    keepLocal: folders.keepLocal,
+  });
+  const chats = createLocalAgentChats({
+    dir: join(root, 'chats'),
+    onTurnStarted: (turnId) => sync.begin(turnId),
+    user: () => sync.user(),
+    // Flexkit says where this person's uploads are; an attachment is fetched from nowhere else.
+    uploads: async (projectId) => {
+      const response = await handleBff(new Request(`flexkit://app/api/flexkit/${projectId}/agent/uploads`));
+
+      return response.ok ? readUploadPlace(await response.json(), projectId) : null;
+    },
+    onTurnSaved: (projectId, chatId, turnId) => void sync.enqueue(projectId, chatId, turnId),
+    workspaceDir: (projectId) => join(root, 'workspaces', projectId),
+    launch: agents.launch,
+    drivers: { 'claude-code': claudeCodeDriver, codex: codexDriver },
+    relay,
+    folders: folders.list,
+    actions: folders.actions,
+    env: process.env,
+  });
+
+  // Turns that could not be saved in an earlier run of the app are tried again, once it has started.
+  setTimeout(() => void sync.resume(), 10_000).unref();
+
+  return {
+    handle: createLocalAgentHandler({ protocol: LOCAL_AGENTS_PROTOCOL, agents, chats, folders }),
+    shutdown: () => {
+      sync.shutdown();
+      chats.shutdown();
+      relay.shutdown();
+    },
+  };
+}
+
+const localAgentRuntime = localAgents ? createLocalAgents() : null;
+const handleApi = localAgentRuntime ? withLocalAgentRoutes(handleBff, localAgentRuntime.handle) : handleBff;
+
+// A turn still running when the app quits is stopped with it.
+app.on('will-quit', () => localAgentRuntime?.shutdown());
 
 let mainWindow: BrowserWindow | null = null;
 let pendingUrl = getLaunchUrl();
@@ -86,7 +234,12 @@ function reportLoginFailure(error: unknown): void {
     focusWindow(window);
   }
 
-  const options = { type: 'error' as const, title: 'Sign-in failed', message: 'Flexkit Studio could not finish signing in.', detail };
+  const options = {
+    type: 'error' as const,
+    title: 'Sign-in failed',
+    message: 'Flexkit Studio could not finish signing in.',
+    detail,
+  };
 
   void (window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options));
 }
@@ -173,7 +326,8 @@ async function handleLoginCallback(url: string): Promise<void> {
   // With no login in flight (a link from elsewhere, a repeat of a finished one) it stays quiet.
 
   if (process.env.FLEXKIT_DEBUG_PROTOCOL) {
-    const reason = expectedState === null ? 'no login in flight' : isForLoginInFlight ? 'no session for this login' : 'other login';
+    const reason =
+      expectedState === null ? 'no login in flight' : isForLoginInFlight ? 'no session for this login' : 'other login';
 
     console.log('[deep-link] login', redirect === null ? `refused (${reason})` : `ok -> ${redirect}`);
   }
@@ -200,7 +354,7 @@ function handleOsUrl(url: string): void {
 }
 
 function createWindow(): BrowserWindow {
-  const window = createStudioWindow({ version: app.getVersion(), prepareExternalUrl });
+  const window = createStudioWindow({ version: app.getVersion(), prepareExternalUrl, localAgents });
 
   mainWindow = window;
 
@@ -211,13 +365,15 @@ function createWindow(): BrowserWindow {
   return window;
 }
 
-if (setupDeepLinks(handleOsUrl, () => {
-  const window = getWindow();
+if (
+  setupDeepLinks(handleOsUrl, () => {
+    const window = getWindow();
 
-  if (window) {
-    focusWindow(window);
-  }
-})) {
+    if (window) {
+      focusWindow(window);
+    }
+  })
+) {
   void app.whenReady().then(async () => {
     app.setAppUserModelId('app.flexkit.studio');
 
@@ -232,13 +388,18 @@ if (setupDeepLinks(handleOsUrl, () => {
     });
 
     setupPermissions();
-    restrictApiToStudio((webContentsId) => webContentsId !== undefined && webContentsId === getWindow()?.webContents.id);
+    restrictApiToStudio(
+      (webContentsId) => webContentsId !== undefined && webContentsId === getWindow()?.webContents.id,
+      localAgents ? (pathname) => matchLocalAgentPath(pathname) !== null : undefined
+    );
 
     contextMenu({ showSearchWithGoogle: false, showLookUpSelection: process.platform === 'darwin' });
 
     const updater = setupUpdater(getWindow);
 
-    Menu.setApplicationMenu(buildApplicationMenu({ getWindow, checkForUpdates: () => void updater.checkForUpdates(true) }));
+    Menu.setApplicationMenu(
+      buildApplicationMenu({ getWindow, checkForUpdates: () => void updater.checkForUpdates(true) })
+    );
 
     // Only the Studio window may talk to the main process.
     const fromStudio = (event: { sender: { id: number } }): boolean => event.sender.id === getWindow()?.webContents.id;

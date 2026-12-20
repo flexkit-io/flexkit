@@ -66,7 +66,9 @@ export function MonitorChips({
   sending?: boolean;
 }): JSX.Element | null {
   // Shares the chat page's cached detail (same key); no request of its own.
-  const { data, mutate } = useSWR<AgentChatDetail>(paths(projectId).agentChat(chatId), fetcher, { revalidateOnMount: false });
+  const { data, mutate } = useSWR<AgentChatDetail>(paths(projectId).agentChat(chatId), fetcher, {
+    revalidateOnMount: false,
+  });
   const [stopping, setStopping] = useState<string | null>(null);
   const monitors = data?.monitors ?? [];
 
@@ -96,7 +98,8 @@ export function MonitorChips({
         >
           <RadarIcon className="fk:size-3.5 fk:shrink-0 fk:animate-pulse" />
           <span className="fk:truncate">
-            Watching: {monitor.description} · expires {formatDistance(new Date(monitor.expiresAt), new Date(), { addSuffix: true })}
+            Watching: {monitor.description} · expires{' '}
+            {formatDistance(new Date(monitor.expiresAt), new Date(), { addSuffix: true })}
           </span>
           {onTurnIntoAutomation && monitor.sourceType && monitor.sourceType !== 'job' ? (
             <Tooltip>

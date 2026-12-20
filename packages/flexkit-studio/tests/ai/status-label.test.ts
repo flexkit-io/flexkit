@@ -415,3 +415,25 @@ describe('image status', () => {
     assert.equal(isHiddenReplayPart(generating), false);
   });
 });
+
+describe('a local agent working on the computer', () => {
+  const reading = dataPart('data-local-activity', { label: 'Reading categories.csv', status: 'loading' });
+
+  it('shows what the desktop app says it is doing while it runs', () => {
+    assert.equal(getLiveStatusLabel(message([reading])), 'Reading categories.csv');
+    assert.equal(isHiddenReplayPart(reading), true);
+  });
+
+  it('shows nothing once it is done, or when it failed', () => {
+    const done = dataPart('data-local-activity', { label: 'Reading categories.csv', status: 'done' });
+    const failed = dataPart('data-local-activity', {
+      error: { message: 'outside the folder' },
+      label: 'Reading /etc/hosts',
+      status: 'error',
+    });
+
+    assert.equal(getLiveStatusLabel(message([done])), null);
+    assert.equal(getRollingStatusError(failed), null);
+    assert.equal(isHiddenReplayPart(failed), true);
+  });
+});

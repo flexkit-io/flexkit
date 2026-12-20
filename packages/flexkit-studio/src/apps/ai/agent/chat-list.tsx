@@ -1,6 +1,6 @@
 import type { JSX } from 'react';
 import { useEffect, useMemo, useState, useTransition } from 'react';
-import { LoaderCircle, MessageSquareIcon, MoreHorizontalIcon, PencilIcon, Trash2Icon } from 'lucide-react';
+import { LaptopIcon, LoaderCircle, MessageSquareIcon, MoreHorizontalIcon, PencilIcon, Trash2Icon } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import useSWR, { useSWRConfig } from 'swr';
 import useSWRInfinite from 'swr/infinite';
@@ -18,6 +18,8 @@ import {
   Input,
 } from '../../../ui';
 import { fetcher, paths, type ApiClient } from '../api';
+import { hasLocalAgents, isLocalChatId, localAgentPaths } from '../local-agents/api';
+import { mergeChatHistories, openableChatId, platformChatId } from '../local-agents/history';
 import { useProjectApi } from '../replay';
 import type { AgentChat, AgentChatDetail, AgentChatSearchResult, AgentChatsList } from '../types';
 
@@ -137,6 +139,11 @@ function ChatListItem({
       >
         {label}
       </button>
+      {isLocalChatId(chat.id) ? (
+        <span className="fk:shrink-0 fk:text-muted-foreground fk:group-hover/chat:hidden" title="Runs on this computer">
+          <LaptopIcon aria-label="Runs on this computer" className="fk:size-3.5" />
+        </span>
+      ) : null}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
@@ -268,8 +275,19 @@ export function AgentChatsSection({ query }: { query: string }): JSX.Element | n
     projectId && activeChatId ? paths(projectId).agentChat(activeChatId) : null,
     fetcher
   );
+  const hasMore = data?.[data.length - 1]?.hasMore ?? false;
+  // In the desktop app, the chats on this computer belong in the same list.
+  const { data: localData, mutate: mutateLocal } = useSWR<{ chats: AgentChat[] }>(
+    projectId && hasLocalAgents() ? localAgentPaths(projectId).chats() : null,
+    fetcher
+  );
+  const localChats = localData?.chats;
   const chats = useMemo(() => {
-    const listed = (data ?? []).flatMap((page) => page.chats);
+    const listed = mergeChatHistories(
+      (data ?? []).flatMap((page) => page.chats),
+      localChats,
+      hasMore
+    );
     const generatedTitle = activeChatDetail?.chat.title?.trim();
 
     if (!activeChatId || !generatedTitle) {
@@ -283,14 +301,14 @@ export function AgentChatsSection({ query }: { query: string }): JSX.Element | n
 
       return { ...chat, title: generatedTitle };
     });
-  }, [activeChatDetail?.chat.title, activeChatId, data]);
-  const hasMore = data?.[data.length - 1]?.hasMore ?? false;
+  }, [activeChatDetail?.chat.title, activeChatId, data, hasMore, localChats]);
   const groups = useMemo(() => groupChats(chats), [chats]);
 
   // Refresh the list when the user lands on a chat (new chats, fresh titles).
   useEffect(() => {
     void mutate();
-  }, [activeChatId, mutate]);
+    void mutateLocal();
+  }, [activeChatId, mutate, mutateLocal]);
 
   if (!projectId || !api) {
     return null;
@@ -300,11 +318,19 @@ export function AgentChatsSection({ query }: { query: string }): JSX.Element | n
   const chatProjectId = projectId;
 
   function openChat(chatId: string): void {
-    navigate(`agent/chats/${chatId}`);
+    // A chat this computer has opens as the local chat, so its agent can go on with it.
+    const listed = chats.find((chat) => platformChatId(chat.id) === platformChatId(chatId));
+
+    navigate(`agent/chats/${listed?.id ?? openableChatId(chatId, localChats)}`);
+  }
+
+  function refresh(): void {
+    void mutate();
+    void mutateLocal();
   }
 
   function handleDeleted(chatId: string): void {
-    void mutate();
+    refresh();
 
     if (chatId === activeChatId) {
       navigate('agent');
@@ -330,7 +356,7 @@ export function AgentChatsSection({ query }: { query: string }): JSX.Element | n
                     api={chatApi}
                     chat={chat}
                     key={chat.id}
-                    onChanged={() => void mutate()}
+                    onChanged={refresh}
                     onDeleted={() => handleDeleted(chat.id)}
                     onOpen={() => openChat(chat.id)}
                   />

@@ -48,7 +48,10 @@ function iconDataUrl(): string | null {
   return icon.isEmpty() ? null : icon.resize({ width: 128, height: 128 }).toDataURL();
 }
 
-function copy(kind: UpdateDialogKind, version: string): { title: string; body: string; buttons: Array<{ choice: UpdateChoice; label: string; primary?: boolean }> } {
+function copy(
+  kind: UpdateDialogKind,
+  version: string
+): { title: string; body: string; buttons: Array<{ choice: UpdateChoice; label: string; primary?: boolean }> } {
   const name = 'Flexkit Studio';
 
   if (kind === 'ready') {
@@ -178,7 +181,9 @@ export function showUpdateDialog(options: UpdateDialogOptions): Promise<UpdateDi
     title: 'Flexkit Studio Update',
     backgroundColor: nativeTheme.shouldUseDarkColors ? DARK_BACKGROUND : LIGHT_BACKGROUND,
     ...(parent && parent.isVisible() ? { parent } : {}),
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 14, y: 14 } } : {}),
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 14, y: 14 } }
+      : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/update-dialog.js'),
       contextIsolation: true,
@@ -210,7 +215,8 @@ export function showUpdateDialog(options: UpdateDialogOptions): Promise<UpdateDi
         window.close();
       }
     };
-    const fromDialog = (event: { sender: { id: number } }): boolean => !window.isDestroyed() && event.sender.id === window.webContents.id;
+    const fromDialog = (event: { sender: { id: number } }): boolean =>
+      !window.isDestroyed() && event.sender.id === window.webContents.id;
     const onSize = (event: Electron.IpcMainEvent, height: unknown): void => {
       if (fromDialog(event) && typeof height === 'number' && Number.isFinite(height) && height > 0) {
         window.setContentSize(WIDTH, Math.ceil(Math.min(height, 600)));

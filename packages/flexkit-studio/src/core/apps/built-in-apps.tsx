@@ -94,6 +94,9 @@ const aiCreateSkillPage = lazyElement(() =>
 const aiSkillDetailPage = lazyElement(() =>
   import('../../apps/ai/skills-pages').then((m) => ({ default: m.SkillDetailPage }))
 );
+const aiLocalAgentsPage = lazyElement(() =>
+  import('../../apps/ai/local-agents/page').then((m) => ({ default: m.LocalAgentsPage }))
+);
 
 export const builtInApps: AppOptions[] = [
   {
@@ -130,6 +133,10 @@ export const builtInApps: AppOptions[] = [
       {
         component: aiApprovalsPage,
         path: 'approvals',
+      },
+      {
+        component: aiLocalAgentsPage,
+        path: 'local-agents',
       },
       {
         component: aiActivityPage,

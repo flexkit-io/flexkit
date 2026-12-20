@@ -15,6 +15,7 @@ import {
   DatabaseZapIcon,
   DownloadIcon,
   FileTextIcon,
+  GlobeIcon,
   HistoryIcon,
   LibraryIcon,
   LinkIcon,
@@ -24,6 +25,7 @@ import {
   SendIcon,
   ShieldCheckIcon,
   ShieldIcon,
+  TriangleAlertIcon,
   XCircleIcon,
   XIcon,
 } from 'lucide-react';
@@ -31,6 +33,8 @@ import { useConfig } from '../../core/config/config-context';
 import { getDesktop } from '../../core/desktop';
 import { Link } from 'react-router-dom';
 import { Button, MessageResponse, Sources, SourcesContent, SourcesTrigger } from '../../ui';
+import { decideLocalApproval } from './local-agents/api';
+import type { LocalApprovalData, LocalCommandSummary, LocalWebData } from './local-agents/api';
 import useSWR from 'swr';
 import { createApiClient, fetcher, paths } from './api';
 import { ApprovalCard } from './approval-card';
@@ -808,6 +812,14 @@ export function MessagePart({
     );
   }
 
+  if (part.type === LOCAL_APPROVAL_PART_TYPE) {
+    return <LocalApprovalPart data={getPartData<LocalApprovalData>(part)} />;
+  }
+
+  if (part.type === LOCAL_WEB_PART_TYPE) {
+    return <LocalWebPart data={getPartData<LocalWebData>(part)} />;
+  }
+
   if (part.type === 'data-user-question') {
     return <UserQuestionPart data={getPartData<ReplayDataParts['user-question']>(part)} />;
   }
@@ -1537,6 +1549,178 @@ export function MutationApprovalPart({
       {message.status === 'error' && message.error ? (
         <p className="fk:mt-2 fk:text-xs fk:text-destructive">{message.error.message}</p>
       ) : null}
+    </ToolMessage>
+  );
+}
+
+const LOCAL_APPROVAL_PART_TYPE = 'data-local-approval';
+
+const LOCAL_APPROVAL_OUTCOMES: { [status in Exclude<LocalApprovalData['status'], 'pending'>]: string } = {
+  approved: 'Approved',
+  cancelled: 'Not answered before the reply ended, so nothing was changed',
+  declined: 'Declined, so nothing was changed',
+  expired: 'Not answered in time, so nothing was changed',
+};
+
+/**
+ * A change a local agent (the person's own coding agent, run by the desktop
+ * app) wants to make. The agent waits while the person decides; the text is
+ * the platform's own description of the change, not the agent's.
+ */
+function LocalApprovalPart({ data }: { data: LocalApprovalData }): JSX.Element {
+  const { projectId } = useProjectApi();
+  const [sending, setSending] = useState<'approve' | 'decline' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const isPending = data.status === 'pending';
+  const command = readLocalCommand(data.command);
+
+  function decide(decision: 'approve' | 'decline'): void {
+    if (!projectId || sending) {
+      return;
+    }
+
+    setSending(decision);
+    setError(null);
+    // The card changes when the stream replaces this part with the decided one.
+    decideLocalApproval(projectId, data, decision).catch((reason: unknown) => {
+      setSending(null);
+      setError(reason instanceof Error ? reason.message : 'The answer could not be recorded.');
+    });
+  }
+
+  return (
+    <ToolMessage>
+      <ToolHeader>
+        <ShieldIcon className="fk:size-3.5" />
+        Approval request
+        {isPending ? <LoaderCircle className="fk:ml-1 fk:size-3.5 fk:animate-spin" /> : null}
+      </ToolHeader>
+      {command ? (
+        <LocalCommandDetails command={command} />
+      ) : (
+        <p className="fk:mt-2 fk:whitespace-pre-wrap fk:text-xs">{data.message}</p>
+      )}
+      {data.status === 'pending' ? (
+        <div className="fk:mt-3 fk:flex fk:gap-2">
+          <Button disabled={sending !== null} onClick={() => decide('approve')} size="sm">
+            Approve
+          </Button>
+          <Button disabled={sending !== null} onClick={() => decide('decline')} size="sm" variant="outline">
+            Decline
+          </Button>
+        </div>
+      ) : (
+        <p className="fk:mt-2 fk:text-xs fk:text-muted-foreground">{LOCAL_APPROVAL_OUTCOMES[data.status]}.</p>
+      )}
+      {error ? <p className="fk:mt-2 fk:text-xs fk:text-destructive">{error}</p> : null}
+    </ToolMessage>
+  );
+}
+
+/** The command summary of an approval, when it has the shape this Studio shows. */
+function readLocalCommand(value: unknown): LocalCommandSummary | null {
+  if (typeof value !== 'object' || value === null) {
+    return null;
+  }
+
+  const { cwd, steps, text, warnings } = value as { [key: string]: unknown };
+  const lines = (list: unknown): string[] =>
+    Array.isArray(list) ? list.filter((line): line is string => typeof line === 'string') : [];
+
+  return typeof text === 'string' && text
+    ? { cwd: typeof cwd === 'string' ? cwd : null, steps: lines(steps), text, warnings: lines(warnings) }
+    : null;
+}
+
+/**
+ * A shell command a local agent wants to run: what each step does, what is
+ * worth a second look, and the command itself. The wording is the desktop
+ * app's reading of the command, not the agent's account of it.
+ */
+function LocalCommandDetails({ command }: { command: LocalCommandSummary }): JSX.Element {
+  return (
+    <div className="fk:mt-2 fk:space-y-3 fk:text-xs">
+      <p>Run this command on your computer?</p>
+      {command.steps.length > 0 ? (
+        <div>
+          <p className="fk:font-medium">What it does</p>
+          <ol className="fk:mt-1 fk:list-decimal fk:space-y-0.5 fk:pl-5">
+            {command.steps.map((step, index) => (
+              <li className="fk:break-words" key={index}>
+                {step}
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+      {command.warnings.length > 0 ? (
+        <div className="fk:rounded-md fk:border fk:border-destructive/40 fk:bg-destructive/5 fk:p-2">
+          <p className="fk:flex fk:items-center fk:gap-1.5 fk:font-medium fk:text-destructive">
+            <TriangleAlertIcon className="fk:size-3.5" />
+            Check before you approve
+          </p>
+          <ul className="fk:mt-1 fk:list-disc fk:space-y-0.5 fk:pl-5">
+            {command.warnings.map((warning, index) => (
+              <li className="fk:break-words" key={index}>
+                {warning}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      <div>
+        <p className="fk:font-medium">The command</p>
+        <pre className="fk:mt-1 fk:max-h-60 fk:overflow-auto fk:rounded-md fk:bg-muted fk:p-2 fk:font-mono fk:whitespace-pre-wrap fk:break-all">
+          {command.text}
+        </pre>
+      </div>
+      <p className="fk:text-muted-foreground">
+        {command.cwd ? (
+          <>
+            It runs in <span className="fk:break-all">{command.cwd}</span>, as you, with your access to files and the
+            network.
+          </>
+        ) : (
+          'It runs as you, with your access to files and the network.'
+        )}
+      </p>
+    </div>
+  );
+}
+
+const LOCAL_WEB_PART_TYPE = 'data-local-web';
+
+/**
+ * What a local agent's reply sent to the web: its searches and the pages it
+ * opened. A local agent uses the web without asking, so this stays in the
+ * chat as the record. The addresses are text, not links: they came from the
+ * agent.
+ */
+function LocalWebPart({ data }: { data: LocalWebData }): JSX.Element | null {
+  const items = Array.isArray(data.items) ? data.items : [];
+
+  if (items.length === 0) {
+    return null;
+  }
+
+  return (
+    <ToolMessage>
+      <details>
+        <summary className="fk:flex fk:cursor-pointer fk:items-center fk:gap-1.5 fk:text-xs fk:font-medium">
+          <GlobeIcon className="fk:size-3.5" />
+          Web activity ({items.length.toString()})
+        </summary>
+        <ul className="fk:mt-2 fk:space-y-1 fk:text-xs">
+          {items.map((item, index) => (
+            <li className="fk:flex fk:gap-2" key={index}>
+              <span className="fk:shrink-0 fk:text-muted-foreground">
+                {item.kind === 'search' ? 'Searched' : 'Opened'}
+              </span>
+              <span className="fk:min-w-0 fk:break-all">{item.text}</span>
+            </li>
+          ))}
+        </ul>
+      </details>
     </ToolMessage>
   );
 }

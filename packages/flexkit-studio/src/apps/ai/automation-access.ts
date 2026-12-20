@@ -87,7 +87,9 @@ export function getDisabledReasonLabel(
 
   switch (automation.disabledReason) {
     case 'owner':
-      return automation.disabledByName ? `Switched off by ${automation.disabledByName}` : 'Switched off by a project owner';
+      return automation.disabledByName
+        ? `Switched off by ${automation.disabledByName}`
+        : 'Switched off by a project owner';
     case 'creator_role':
       return 'Your role no longer allows it';
     case 'credit_cap':
