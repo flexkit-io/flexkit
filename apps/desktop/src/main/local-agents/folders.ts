@@ -108,7 +108,14 @@ export function createLocalAgentFolders({
   file,
   home,
   pickFolder,
+  confirmActions = () => Promise.resolve(true),
 }: {
+  /**
+   * Asks the person, in a dialog of the system's own, whether agents may ask
+   * to change files and run commands. The page can request the setting but
+   * cannot answer this, so script in the page cannot turn it on by itself.
+   */
+  confirmActions?: () => Promise<boolean>;
   /** Where the choices are kept, in the app's data folder. */
   file: string;
   /** The person's home folder. */
@@ -214,6 +221,11 @@ export function createLocalAgentFolders({
     },
     actions: async (projectId) => (await read()).actions[projectId] === true,
     setActions: async (projectId, enabled) => {
+      // Turning it on is the person's own decision; turning it off needs no asking.
+      if (enabled && (await read()).actions[projectId] !== true && !(await confirmActions())) {
+        return false;
+      }
+
       await write(({ actions }) => {
         if (enabled) {
           actions[projectId] = true;

@@ -73,11 +73,45 @@ export function safeFilename(filename: string): string {
 }
 
 /**
+ * Where the signed-in person's chat uploads in a project are, as Flexkit
+ * says: the file store's origin and the path they all begin with.
+ */
+export interface UploadPlace {
+  origin: string;
+  prefix: string;
+}
+
+/** Flexkit's answer about where uploads are, or null when it is not a proper one. */
+export function readUploadPlace(value: unknown, projectId: string): UploadPlace | null {
+  const { origin, prefix } = typeof value === 'object' && value !== null ? (value as { [key: string]: unknown }) : {};
+
+  if (typeof origin !== 'string' || typeof prefix !== 'string') {
+    return null;
+  }
+
+  let url: URL;
+
+  try {
+    url = new URL(origin);
+  } catch {
+    return null;
+  }
+
+  return url.protocol === 'https:' &&
+    url.origin === origin &&
+    STORE_HOST.test(url.hostname) &&
+    new RegExp(`^${projectId}/chat-uploads/[A-Za-z0-9-]{1,64}/$`).test(prefix)
+    ? { origin, prefix }
+    : null;
+}
+
+/**
  * Whether an address is one of this project's chat uploads in Flexkit's file
  * store. The page names the address, so it is checked before anything is
- * fetched: only that host, over HTTPS, and only this project's uploads.
+ * fetched: only that host, over HTTPS, and only this project's uploads. With
+ * `place`, only Flexkit's own store and the signed-in person's own uploads.
  */
-export function isChatUploadUrl(value: string, projectId: string): boolean {
+export function isChatUploadUrl(value: string, projectId: string, place?: UploadPlace): boolean {
   let url: URL;
 
   try {
@@ -101,7 +135,11 @@ export function isChatUploadUrl(value: string, projectId: string): boolean {
     url.port === '' &&
     STORE_HOST.test(url.hostname) &&
     path.startsWith(`/${projectId}/chat-uploads/`) &&
-    !path.split('/').includes('..')
+    !path.split('/').includes('..') &&
+    (place === undefined ||
+      (url.origin === place.origin &&
+        path.startsWith(`/${place.prefix}`) &&
+        /^[^/]+$/.test(path.slice(place.prefix.length + 1))))
   );
 }
 
@@ -109,7 +147,7 @@ export function isChatUploadUrl(value: string, projectId: string): boolean {
  * The attachments of a message as the page sent them. Throws a refusal the
  * person can read for anything that is not a supported upload of this project.
  */
-export function readAttachments(value: unknown, projectId: string): ChatAttachment[] {
+export function readAttachments(value: unknown, projectId: string, place?: UploadPlace): ChatAttachment[] {
   if (value === undefined || value === null) {
     return [];
   }
@@ -129,7 +167,7 @@ export function readAttachments(value: unknown, projectId: string): ChatAttachme
     const item = typeof entry === 'object' && entry !== null ? (entry as { [key: string]: unknown }) : {};
     const { filename, mediaType, sha256, sizeBytes, url } = item;
 
-    if (typeof url !== 'string' || !isChatUploadUrl(url, projectId)) {
+    if (typeof url !== 'string' || !isChatUploadUrl(url, projectId, place)) {
       throw new LocalAgentRefusal('One of the attached files could not be verified.');
     }
 

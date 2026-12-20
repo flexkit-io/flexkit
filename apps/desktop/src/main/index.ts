@@ -6,6 +6,7 @@ import { completeDesktopLogin, createFlexkitElectronHandler } from '@flexkit/stu
 import { APP_ORIGIN, APP_SCHEME, IPC, LOCAL_AGENTS_PROTOCOL, LOGIN_CALLBACK_HOST } from './constants';
 import { getLaunchUrl, setupDeepLinks } from './deep-link';
 import { LOCAL_AGENTS } from './local-agents/catalog.ts';
+import { readUploadPlace } from './local-agents/attachments.ts';
 import { createChatSync } from './local-agents/chat-sync.ts';
 import { createLocalAgentChats } from './local-agents/chats.ts';
 import { claudeCodeDriver } from './local-agents/claude-code.ts';
@@ -116,6 +117,21 @@ function createLocalAgents(): { handle: LocalAgentHandler; shutdown: () => void 
 
       return canceled ? null : (filePaths[0] ?? null);
     },
+    confirmActions: async () => {
+      const window = getWindow();
+      const options = {
+        type: 'question' as const,
+        message: 'Let local agents ask to change files and run commands?',
+        detail:
+          'An agent will ask in the chat before each change or command, and you approve or decline it there. You can turn this off again in Local agents.',
+        buttons: ['Cancel', 'Allow'],
+        defaultId: 0,
+        cancelId: 0,
+      };
+      const { response } = await (window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options));
+
+      return response === 1;
+    },
   });
   // A finished turn is saved with the person's other chats, unless they keep the project's chats here.
   const sync = createChatSync({
@@ -127,6 +143,14 @@ function createLocalAgents(): { handle: LocalAgentHandler; shutdown: () => void 
   });
   const chats = createLocalAgentChats({
     dir: join(root, 'chats'),
+    onTurnStarted: (turnId) => sync.begin(turnId),
+    user: () => sync.user(),
+    // Flexkit says where this person's uploads are; an attachment is fetched from nowhere else.
+    uploads: async (projectId) => {
+      const response = await handleBff(new Request(`flexkit://app/api/flexkit/${projectId}/agent/uploads`));
+
+      return response.ok ? readUploadPlace(await response.json(), projectId) : null;
+    },
     onTurnSaved: (projectId, chatId, turnId) => void sync.enqueue(projectId, chatId, turnId),
     workspaceDir: (projectId) => join(root, 'workspaces', projectId),
     launch: agents.launch,

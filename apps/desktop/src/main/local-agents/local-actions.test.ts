@@ -369,5 +369,27 @@ test('asking to change files and run commands is off until the person turns it o
     );
     await folders.setActions('project1', false);
     assert.equal(await folders.actions('project1'), false);
+
+    // Turning it on is the person's answer in the system's own dialog; the page's request alone does nothing.
+    const asked: string[] = [];
+    const guarded = createLocalAgentFolders({
+      file,
+      home: dir,
+      pickFolder: () => Promise.resolve(null),
+      confirmActions: () => {
+        asked.push('asked');
+
+        return Promise.resolve(asked.length > 1);
+      },
+    });
+
+    assert.equal(await guarded.setActions('project1', true), false);
+    assert.equal(await guarded.actions('project1'), false);
+    assert.equal(await guarded.setActions('project1', true), true);
+    assert.equal(await guarded.actions('project1'), true);
+    // Already on, and turning off: nobody is asked.
+    await guarded.setActions('project1', true);
+    await guarded.setActions('project1', false);
+    assert.equal(asked.length, 2);
   });
 });

@@ -12,7 +12,7 @@
  * computer has nothing queued.
  */
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChatAttachment } from './attachments.ts';
@@ -25,6 +25,14 @@ export interface LocalTurnBody {
 }
 
 export interface ChatSync {
+  /**
+   * Notes who is signed in as a turn starts. A turn is saved only for that
+   * person: if someone else has signed in by the time it ends, it stays on
+   * this computer.
+   */
+  begin: (turnId: string) => void;
+  /** Who is signed in: their id on Flexkit, or null when nobody is or it cannot be known. */
+  user: () => Promise<string | null>;
   /** Queues a finished turn and tries to send it. Never rejects. */
   enqueue: (projectId: string, chatId: string, turnId: string) => Promise<void>;
   /** Tries again for everything queued in earlier runs of the app. */
@@ -88,6 +96,8 @@ export function createChatSync({
   let cancelRetry: (() => void) | null = null;
   let retryMs = RETRY_FIRST_MS;
   let stopped = false;
+  // Not a `.json` file: those in this folder are the projects' queues.
+  const accountFile = join(dir, 'account.known');
 
   function fileOf(projectId: string): string {
     return join(dir, `${projectId}.json`);
@@ -142,18 +152,48 @@ export function createChatSync({
       return known.userId;
     }
 
+    let response: Response;
+
     try {
-      const response = await request(new Request('flexkit://app/api/flexkit/-/me'));
+      response = await request(new Request('flexkit://app/api/flexkit/-/me'));
+    } catch {
+      // Flexkit cannot be reached: the person is who this sign-in was last known to be.
+      return remembered(token);
+    }
+
+    try {
       const data: unknown = response.ok ? await response.json() : null;
       const userId = isRecord(data) && isRecord(data.user) ? data.user.id : null;
 
       if (typeof userId !== 'string' || !userId) {
-        return null;
+        return response.status >= 500 ? await remembered(token) : null;
       }
 
       known = { token, userId };
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      await writeFile(accountFile, JSON.stringify({ sign: fingerprint(token), userId }), { mode: 0o600 }).catch(
+        () => undefined
+      );
 
       return userId;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The sign-in itself is never written down, only a fingerprint that tells it apart from another. */
+  function fingerprint(token: string): string {
+    return createHash('sha256').update(token).digest('hex');
+  }
+
+  /** Who a sign-in was when Flexkit last answered, for when it cannot be asked. */
+  async function remembered(token: string): Promise<string | null> {
+    try {
+      const stored: unknown = JSON.parse(await readFile(accountFile, 'utf8'));
+
+      return isRecord(stored) && stored.sign === fingerprint(token) && typeof stored.userId === 'string'
+        ? stored.userId
+        : null;
     } catch {
       return null;
     }
@@ -276,17 +316,31 @@ export function createChatSync({
     await run(names.flatMap((name) => PROJECT_FILE.exec(name)?.[1] ?? []));
   }
 
+  /** Who was signed in when each running turn began. */
+  const begun = new Map<string, Promise<string | null>>();
+
   return {
+    user: whoAmI,
+    begin: (turnId) => {
+      begun.set(
+        turnId,
+        whoAmI().catch(() => null)
+      );
+    },
     enqueue: async (projectId, chatId, turnId) => {
       try {
+        const starter = begun.get(turnId);
+
+        begun.delete(turnId);
+
         if (stopped || (await keepLocal(projectId))) {
           return;
         }
 
         const userId = await whoAmI();
 
-        // Nobody to save it for: the turn stays on this computer.
-        if (userId === null) {
+        // Nobody to save it for, or not the person who asked: the turn stays on this computer.
+        if (userId === null || (starter !== undefined && (await starter) !== userId)) {
           return;
         }
 

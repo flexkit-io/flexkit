@@ -3,7 +3,14 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fetchAttachments, fileKind, isChatUploadUrl, readAttachments, safeFilename } from './attachments.ts';
+import {
+  fetchAttachments,
+  fileKind,
+  isChatUploadUrl,
+  readAttachments,
+  readUploadPlace,
+  safeFilename,
+} from './attachments.ts';
 
 const STORE = 'https://abc123.public.blob.vercel-storage.com';
 
@@ -74,5 +81,33 @@ test('text is put into the message, images and PDFs become files', async () => {
     assert.deepEqual(await readdir(join(dir, 'turn')), ['2-b.pdf']);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("with Flexkit's word on where uploads are, only that store and that person's files pass", () => {
+  const place = readUploadPlace({ origin: STORE, prefix: 'project1/chat-uploads/user-1/' }, 'project1');
+
+  assert.deepEqual(place, { origin: STORE, prefix: 'project1/chat-uploads/user-1/' });
+  assert.equal(isChatUploadUrl(`${STORE}/project1/chat-uploads/user-1/a.png`, 'project1', place ?? undefined), true);
+
+  for (const url of [
+    'https://other99.public.blob.vercel-storage.com/project1/chat-uploads/user-1/a.png',
+    `${STORE}/project1/chat-uploads/user-2/a.png`,
+    `${STORE}/project1/chat-uploads/user-1/deeper/a.png`,
+    `${STORE}/project1/chat-uploads/user-1/`,
+  ]) {
+    assert.equal(isChatUploadUrl(url, 'project1', place ?? undefined), false, url);
+  }
+
+  // An answer that is not a store's origin and this project's uploads folder is no answer.
+  for (const answer of [
+    null,
+    { origin: 'https://evil.test', prefix: 'project1/chat-uploads/user-1/' },
+    { origin: `${STORE}/x`, prefix: 'project1/chat-uploads/user-1/' },
+    { origin: STORE, prefix: 'project2/chat-uploads/user-1/' },
+    { origin: STORE, prefix: 'project1/chat-uploads/' },
+    { origin: STORE, prefix: 'project1/chat-uploads/../x/' },
+  ]) {
+    assert.equal(readUploadPlace(answer, 'project1'), null);
   }
 });

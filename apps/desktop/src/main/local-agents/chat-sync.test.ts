@@ -82,6 +82,12 @@ async function withSync(
     launch: () => Promise.resolve({ definition: CODEX, path: '/bin/true', searchPath: '/usr/bin', env: {} }),
     drivers: { codex: fakeDriver, 'claude-code': fakeDriver },
     env: { PATH: '/usr/bin' },
+    user: () => sync.user(),
+    uploads: (projectId) =>
+      Promise.resolve({
+        origin: 'https://abc123.public.blob.vercel-storage.com',
+        prefix: `${projectId}/chat-uploads/user-1/`,
+      }),
     download: (url) =>
       url.includes('gone') ? Promise.reject(new Error('404')) : Promise.resolve(Buffer.from(`bytes of ${url}`)),
     onTurnSaved: (projectId, chatId, turnId) => {
@@ -467,9 +473,27 @@ test('attached files reach the agent, stay with the message, and are saved to Fl
       chats.send('project1', chat.id, { content: 'x', attachments: [{ ...image, url: `${STORE}/gone.png` }] }),
       /could not be fetched/
     );
-    assert.throws(
-      () =>
-        chats.send('project1', chat.id, { content: 'x', attachments: [{ ...image, url: 'https://evil.test/a.png' }] }),
+    await assert.rejects(
+      chats.send('project1', chat.id, { content: 'x', attachments: [{ ...image, url: 'https://evil.test/a.png' }] }),
+      /could not be verified/
+    );
+    // Another store, or another person's uploads in this one, is not where this person's files are.
+    await assert.rejects(
+      chats.send('project1', chat.id, {
+        content: 'x',
+        attachments: [
+          { ...image, url: 'https://other99.public.blob.vercel-storage.com/project1/chat-uploads/user-1/a.png' },
+        ],
+      }),
+      /could not be verified/
+    );
+    await assert.rejects(
+      chats.send('project1', chat.id, {
+        content: 'x',
+        attachments: [
+          { ...image, url: 'https://abc123.public.blob.vercel-storage.com/project1/chat-uploads/user-2/a.png' },
+        ],
+      }),
       /could not be verified/
     );
     assert.equal((await chats.detail('project1', chat.id))?.messages.length, count);
@@ -479,5 +503,54 @@ test('attached files reach the agent, stay with the message, and are saved to Fl
 
     await chats.remove('project1', chat.id);
     await assert.rejects(readFile(kept), /ENOENT/);
+  });
+});
+
+test('a turn that ends after someone else signed in is not saved under their account', async () => {
+  await withSync(async ({ sync, sent, platform }) => {
+    sync.begin('turn-a');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    platform.userId = 'user-2';
+    platform.token = 'token-2';
+    await sync.enqueue('project1', 'local-11111111-1111-4111-8111-111111111111', 'turn-a');
+    await sync.idle();
+    assert.equal(sent.length, 0);
+    assert.equal((await sync.waiting('project1')).size, 0);
+  });
+});
+
+test('a chat belongs to whoever started it: someone else signed in does not see or change it', async () => {
+  await withSync(async ({ chats, platform, finished }) => {
+    const { chat } = await chats.start('project1', { content: 'mine', modelId: 'local-agent/codex' });
+
+    await finished();
+    assert.equal((await chats.list('project1')).length, 1);
+
+    platform.userId = 'user-2';
+    platform.token = 'token-2';
+    assert.deepEqual(await chats.list('project1'), []);
+    assert.equal(await chats.detail('project1', chat.id), null);
+    assert.equal(await chats.rename('project1', chat.id, 'theirs'), null);
+    assert.equal(await chats.remove('project1', chat.id), null);
+    assert.equal(await chats.send('project1', chat.id, { content: 'hello' }), null);
+    // Nor is it replaced by a chat brought over under the same id.
+    assert.equal(
+      await chats.send('project1', chat.id, { content: 'x', modelId: 'local-agent/codex', history: cloudTurn }),
+      null
+    );
+
+    platform.userId = 'user-1';
+    platform.token = 'token-1';
+    assert.equal((await chats.detail('project1', chat.id))?.chat.title, 'mine');
+  });
+});
+
+test('offline, the person is who this sign-in was last known to be', async () => {
+  await withSync(async ({ sync, platform }) => {
+    assert.equal(await sync.user(), 'user-1');
+    // Another sign-in that Flexkit never answered for is nobody.
+    platform.down = true;
+    platform.token = 'token-9';
+    assert.equal(await sync.user(), null);
   });
 });

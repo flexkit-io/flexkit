@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { attachmentsSummary, fetchAttachments, fileKind, readAttachments } from './attachments.ts';
-import type { ChatAttachment } from './attachments.ts';
+import type { ChatAttachment, UploadPlace } from './attachments.ts';
 import { agentEnv, APPROVAL_WAIT_SECONDS, RELAY_KEY_ENV } from './driver.ts';
 import type { AgentDriver, ChatChunk, RunningTurn } from './driver.ts';
 import { catchUpPrompt } from './catch-up.ts';
@@ -134,6 +134,8 @@ interface StoredChat {
    * next message. Absent in chats where the agent wrote every reply.
    */
   sessionSeen?: number;
+  /** Who started the chat, by their id on Flexkit; absent when nobody was signed in. */
+  userId?: string;
   /** Written by earlier versions, which named the session before it existed. */
   sessionStarted?: boolean;
   chat: Chat;
@@ -388,6 +390,9 @@ export function createLocalAgentChats({
   actions,
   env,
   onTurnSaved,
+  onTurnStarted,
+  user,
+  uploads,
   download,
   now = () => new Date(),
 }: {
@@ -395,6 +400,20 @@ export function createLocalAgentChats({
   download?: (url: string) => Promise<Buffer>;
   /** Told once a turn has ended and is saved here, so it can be saved to Flexkit too. */
   onTurnSaved?: (projectId: string, chatId: string, turnId: string) => void;
+  /**
+   * Who is signed in to Flexkit. A chat belongs to whoever started it: with
+   * someone else signed in it is not listed, opened or changed. Without this,
+   * or for a chat started while nobody was signed in, chats belong to the computer.
+   */
+  user?: () => Promise<string | null>;
+  /**
+   * Where the signed-in person's uploads in a project are, as Flexkit says;
+   * null when it cannot be asked. With this, an attachment is fetched only
+   * from there.
+   */
+  uploads?: (projectId: string) => Promise<UploadPlace | null>;
+  /** Told as a turn starts, with the id it will be saved under. */
+  onTurnStarted?: (turnId: string) => void;
   /** Where chats are kept: one file per chat, in a folder per project. */
   dir: string;
   /** The folder an agent runs in for a project. It starts empty; the agent has no access to it yet. */
@@ -428,7 +447,18 @@ export function createLocalAgentChats({
     await rename(temporary, file);
   }
 
+  /** A chat of the person who is signed in. One that is someone else's is as good as not there. */
   async function load(projectId: string, chatId: string): Promise<StoredChat | null> {
+    const stored = await loadAny(projectId, chatId);
+
+    return stored && (await isMine(stored)) ? stored : null;
+  }
+
+  async function isMine(stored: StoredChat): Promise<boolean> {
+    return stored.userId === undefined || user === undefined || stored.userId === (await user());
+  }
+
+  async function loadAny(projectId: string, chatId: string): Promise<StoredChat | null> {
     if (!CHAT_ID.test(chatId)) {
       return null;
     }
@@ -466,12 +496,26 @@ export function createLocalAgentChats({
     return stored;
   }
 
+  /** Whose a new chat is. */
+  async function owner(): Promise<{ userId?: string }> {
+    const userId = (await user?.().catch(() => null)) ?? null;
+
+    return userId === null ? {} : { userId };
+  }
+
   /** The person's message: their words, their files, or both. */
-  function readMessage(
+  async function readMessage(
     projectId: string,
     input: { content: unknown; attachments?: unknown }
-  ): { content: string; attachments: ChatAttachment[] } {
-    const attachments = readAttachments(input.attachments, projectId);
+  ): Promise<{ content: string; attachments: ChatAttachment[] }> {
+    const named = Array.isArray(input.attachments) && input.attachments.length > 0;
+    const place = named && uploads ? await uploads(projectId).catch(() => null) : undefined;
+
+    if (place === null) {
+      throw new LocalAgentRefusal('The attached files could not be verified: Flexkit could not be reached.');
+    }
+
+    const attachments = readAttachments(input.attachments, projectId, place);
     const content = typeof input.content === 'string' ? input.content : '';
 
     if (!content.trim() && attachments.length === 0) {
@@ -609,6 +653,7 @@ export function createLocalAgentChats({
     };
 
     await mkdir(cwd, { recursive: true, mode: 0o700 });
+    onTurnStarted?.(assistantMessage.id);
     stored.messages.push(userMessage, assistantMessage);
     stored.chat.lastMessageAt = at;
     stored.chat.updatedAt = at;
@@ -837,7 +882,7 @@ export function createLocalAgentChats({
 
   return {
     start: async (projectId, input) => {
-      const message = readMessage(projectId, input);
+      const message = await readMessage(projectId, input);
       const choice = parseLocalModelId(input.modelId);
 
       if (!choice || typeof input.modelId !== 'string') {
@@ -847,6 +892,7 @@ export function createLocalAgentChats({
       const { agentId } = choice;
       const at = now().toISOString();
       const stored: StoredChat = {
+        ...(await owner()),
         version: 1,
         agentId,
         sessionId: null,
@@ -864,16 +910,27 @@ export function createLocalAgentChats({
 
       return { chat: stored.chat, turn };
     },
-    send: (projectId, chatId, input) => {
-      const message = readMessage(projectId, input);
+    send: async (projectId, chatId, input) => {
+      const message = await readMessage(projectId, input);
 
       return exclusively(chatId, async () => {
         const choice = parseLocalModelId(input.modelId);
         const history = readHistory(input.history);
-        const stored = (await load(projectId, chatId)) ?? adopt(chatId, choice, history, input.title);
+        const here = await loadAny(projectId, chatId);
+
+        // Someone else's chat on this computer is neither continued nor replaced.
+        if (here && !(await isMine(here))) {
+          return null;
+        }
+
+        const stored = here ?? adopt(chatId, choice, history, input.title);
 
         if (!stored) {
           return null;
+        }
+
+        if (!here) {
+          Object.assign(stored, await owner());
         }
 
         // What Flexkit has of this chat and this computer does not: turns a cloud model wrote.
