@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { LocalAgentChats } from './chats.ts';
 import { claudeCodeArgs, createClaudeCodeTranslator } from './claude-code.ts';
-import { codexArgs, createCodexTranslator } from './codex.ts';
 import { shownPath } from './driver.ts';
 import { createLocalAgentFolders } from './folders.ts';
 import { createLocalAgentHandler } from './routes.ts';
@@ -201,33 +200,6 @@ test('with folders, Claude Code gets its reading tools only, confined to them', 
   assert.ok(!without.includes('--add-dir'));
 });
 
-test('with folders, Codex gets its shell under a profile that reads them and nothing else of the person', () => {
-  const folders = ['/Users/someone/data', '/Users/someone/My "Files"'];
-  const first = codexArgs({ sessionId: null, folders });
-  const later = codexArgs({ sessionId: 'thread-1', folders });
-
-  for (const args of [first, later]) {
-    assert.ok(!args.includes('shell_tool'));
-    assert.ok(!args.some((arg) => arg.startsWith('sandbox_mode')));
-    assert.ok(args.includes('default_permissions="flexkit_read"'));
-    assert.ok(
-      args.includes(
-        'permissions.flexkit_read.filesystem={":root"="deny",":minimal"="read",":workspace_roots"={"."="read"},' +
-          '"/Users/someone/data"="read","/Users/someone/My \\"Files\\""="read"}'
-      )
-    );
-    assert.ok(args.some((arg) => arg.startsWith('developer_instructions="The person lets you read')));
-    assert.ok(args.includes('project_doc_max_bytes=0'));
-    assert.ok(!args.some((arg) => arg.includes('"write"') || arg.includes('dangerously')));
-
-    for (const feature of ['apps', 'plugins', 'hooks', 'unified_exec', 'browser_use', 'computer_use']) {
-      assert.equal(args[args.indexOf(feature) - 1], '--disable', feature);
-    }
-  }
-
-  assert.deepEqual(later.slice(-2), ['thread-1', '-']);
-});
-
 test("Claude Code's own tools are reported as what the agent is doing, with paths from the folder", () => {
   const translator = createClaudeCodeTranslator('s', ['/Users/someone/data']);
   const event = (inner: object): string => JSON.stringify({ type: 'stream_event', event: inner });
@@ -261,29 +233,6 @@ test("Claude Code's own tools are reported as what the agent is doing, with path
     { type: 'tool-call', id: 't5', name: 'search_schema', input: { query: 'x' } },
     { type: 'tool-result', id: 't4', error: 'outside' },
   ]);
-});
-
-test('a command Codex runs is reported as what the agent is doing', () => {
-  const translator = createCodexTranslator();
-  const item = { id: 'item_0', type: 'command_execution', command: "/bin/zsh -lc 'cat categories.csv'" };
-  const chunks = [
-    JSON.stringify({ type: 'item.started', item: { ...item, status: 'in_progress', exit_code: null } }),
-    JSON.stringify({ type: 'item.completed', item: { ...item, status: 'failed', exit_code: 1 } }),
-  ].flatMap((line) => translator.push(line));
-
-  assert.deepEqual(chunks, [
-    { type: 'activity', id: 'item_0', label: 'Running cat categories.csv' },
-    { type: 'tool-result', id: 'item_0', error: null },
-  ]);
-  assert.deepEqual(
-    translator.push(
-      JSON.stringify({
-        type: 'item.started',
-        item: { id: 'item_1', type: 'command_execution', command: '/bin/zsh -c pwd' },
-      })
-    ),
-    [{ type: 'activity', id: 'item_1', label: 'Running pwd' }]
-  );
 });
 
 test('a path is shown from the folder it is in, with the folder named when there are several', () => {

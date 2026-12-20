@@ -7,7 +7,7 @@ import { LOCAL_AGENTS } from './catalog.ts';
 import { createLocalAgentChats, LOCAL_MODEL_PREFIX } from './chats.ts';
 import type { LocalAgentChats } from './chats.ts';
 import { claudeCodeArgs, claudeCodeDriver, createClaudeCodeTranslator } from './claude-code.ts';
-import { codexArgs, codexDriver, createCodexTranslator } from './codex.ts';
+import { codexDriver } from './codex.ts';
 import { agentEnv } from './driver.ts';
 import { LocalAgentRefusal } from './service.ts';
 
@@ -149,6 +149,7 @@ async function withChats(
             definition: LOCAL_AGENTS.find((agent) => agent.id === id) ?? CLAUDE,
             path: program,
             searchPath: '/usr/bin:/bin',
+            env: {},
           }),
     drivers: { 'claude-code': claudeCodeDriver, codex: codexDriver },
     env: { PATH: '/usr/bin:/bin' },
@@ -311,89 +312,76 @@ exec sleep 30
   });
 });
 
-test("a Codex turn starts a session first and resumes it afterwards, with tools and the person's setup off", () => {
-  const first = codexArgs({ sessionId: null });
-  const later = codexArgs({ sessionId: 'thread-1' });
-
-  assert.deepEqual(first.slice(0, 2), ['exec', '--json']);
-  assert.deepEqual(later.slice(0, 3), ['exec', 'resume', '--json']);
-  assert.equal(first.at(-1), '-');
-  assert.deepEqual(later.slice(-2), ['thread-1', '-']);
-
-  for (const args of [first, later]) {
-    assert.ok(args.includes('--ignore-user-config') && args.includes('--ignore-rules'));
-    assert.ok(args.includes('sandbox_mode="read-only"'));
-    assert.ok(args.includes('web_search="live"'));
-
-    for (const feature of ['apps', 'plugins', 'hooks', 'shell_tool', 'unified_exec', 'browser_use', 'computer_use']) {
-      assert.equal(args[args.indexOf(feature) - 1], '--disable', feature);
-    }
-
-    assert.ok(!args.some((arg) => arg.includes('dangerously')));
+/**
+ * A stand-in for `codex app-server`: a Node program that answers the app's
+ * requests the way Codex does, then sends `events` as the turn. In an event,
+ * `$PROMPT` stands for what the person wrote. Each request it gets is added
+ * to `<dir>/requests`, and its arguments and `record` (a shell-free list of
+ * environment variables) to `<dir>/started`.
+ */
+async function fakeCodex(
+  dir: string,
+  events: { method: string; params: object }[],
+  { waitMs = 0, record = [] }: { waitMs?: number; record?: string[] } = {}
+): Promise<string> {
+  const program = join(dir, 'codex');
+  const source = `#!${process.execPath}
+const { appendFileSync } = require('node:fs');
+const say = (message) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\\n');
+appendFileSync(${JSON.stringify(join(dir, 'started'))}, [process.argv.slice(2).join(' '), ...${JSON.stringify(record)}.map((name) => process.env[name])].join(' | ') + '\\n');
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const message = JSON.parse(line);
+  appendFileSync(${JSON.stringify(join(dir, 'requests'))}, JSON.stringify([message.method, message.params]) + '\\n');
+  if (message.method === 'initialize') say({ id: message.id, result: { userAgent: 'fake' } });
+  else if (message.method === 'thread/start') say({ id: message.id, result: { thread: { id: 'thread-9' } } });
+  else if (message.method === 'thread/resume') say({ id: message.id, result: { thread: { id: message.params.threadId } } });
+  else if (message.method === 'turn/start') {
+    say({ id: message.id, result: { turn: { id: 'turn-1' } } });
+    for (const event of JSON.parse(${JSON.stringify(JSON.stringify(events))}.replaceAll('$PROMPT', message.params.input[0].text))) say(event);
+    setTimeout(() => say({ method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'completed', error: null } } }), ${waitMs.toString()});
   }
 });
-
-test('Codex messages and reasoning become chat chunks, and it reports its own session', () => {
-  const translator = createCodexTranslator();
-
-  assert.equal(translator.sessionId(), null);
-
-  const chunks = [
-    '{"type":"thread.started","thread_id":"thread-1"}',
-    '{"type":"turn.started"}',
-    'not json',
-    '{"type":"item.completed","item":{"id":"item_0","type":"reasoning","text":"hm"}}',
-    '{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"ls"}}',
-    '{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"ls","aggregated_output":"x"}}',
-    '{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"Hello"}}',
-    '{"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":""}}',
-    '{"type":"turn.completed","usage":{}}',
-  ].flatMap((line) => translator.push(line));
-
-  assert.deepEqual(chunks, [
-    { type: 'reasoning-start', id: 'reasoning-1' },
-    { type: 'reasoning-delta', id: 'reasoning-1', delta: 'hm' },
-    { type: 'reasoning-end', id: 'reasoning-1' },
-    { type: 'activity', id: 'item_1', label: 'Running ls' },
-    { type: 'tool-result', id: 'item_1', error: null },
-    { type: 'text-start', id: 'text-2' },
-    { type: 'text-delta', id: 'text-2', delta: 'Hello' },
-    { type: 'text-end', id: 'text-2' },
-  ]);
-  assert.deepEqual(translator.result(), { status: 'complete', error: null });
-  assert.equal(translator.sessionId(), 'thread-1');
-});
-
-test('a failed Codex turn reports its reason', () => {
-  const failed = createCodexTranslator();
-
-  failed.push('{"type":"error","message":"Reconnecting... 1/5"}');
-  assert.equal(failed.result(), null);
-  failed.push('{"type":"turn.failed","error":{"message":"usage limit reached"}}');
-  assert.deepEqual(failed.result(), { status: 'failed', error: 'usage limit reached' });
-
-  const bare = createCodexTranslator();
-
-  bare.push('{"type":"error","message":"stream disconnected"}');
-  bare.push('{"type":"turn.failed"}');
-  assert.deepEqual(bare.result(), { status: 'failed', error: 'stream disconnected' });
-});
-
-test('a Codex chat resumes the session Codex named', async () => {
-  const codex = `
-prompt=$(cat)
-echo '{"type":"thread.started","thread_id":"thread-9"}'
-echo '{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"You said: '"$prompt"'"}}'
-echo '{"type":"turn.completed","usage":{}}'
 `;
 
-  await withChats(codex, async ({ chats, argsOf }) => {
+  await writeFile(program, source);
+  await chmod(program, 0o755);
+
+  return program;
+}
+
+/** One of Codex's items, as the app server reports its start or its end. */
+function codexItem(method: 'item/started' | 'item/completed', item: object): { method: string; params: object } {
+  return { method, params: { item } };
+}
+
+test('a Codex chat resumes the conversation Codex named', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'flexkit-local-chats-'));
+  const program = await fakeCodex(dir, [
+    { method: 'item/agentMessage/delta', params: { itemId: 'msg_1', delta: 'You said: ' } },
+    { method: 'item/agentMessage/delta', params: { itemId: 'msg_1', delta: '$PROMPT' } },
+    codexItem('item/completed', { type: 'agentMessage', id: 'msg_1', text: 'You said: $PROMPT' }),
+  ]);
+  const chats = createLocalAgentChats({
+    dir: join(dir, 'chats'),
+    workspaceDir: (projectId) => join(dir, 'workspaces', projectId),
+    launch: () =>
+      Promise.resolve({
+        definition: LOCAL_AGENTS[1]!,
+        path: program,
+        searchPath: '/usr/bin:/bin',
+        env: { CODEX_HOME: '/own/home' },
+      }),
+    drivers: { codex: codexDriver },
+    env: { PATH: '/usr/bin:/bin', CODEX_HOME: '/the/persons/own' },
+  });
+
+  try {
     const { chat, turn } = await chats.start('project1', { content: 'hello', modelId: `${LOCAL_MODEL_PREFIX}codex` });
     const frames = await readStream(chats.stream(chat.id, turn.workflowRunId, 0));
 
     assert.deepEqual(
       frames.map((frame) => frame.chunk.type),
-      ['text-start', 'text-delta', 'text-end', 'finish']
+      ['text-start', 'text-delta', 'text-delta', 'text-end', 'finish']
     );
 
     const next = await chats.send('project1', chat.id, { content: 'again' });
@@ -402,36 +390,98 @@ echo '{"type":"turn.completed","usage":{}}'
     await readStream(chats.stream(chat.id, next.workflowRunId, 0));
     assert.equal((await chats.detail('project1', chat.id))?.messages[3]?.textContent, 'You said: again');
 
-    const [first, second] = await argsOf();
+    const requests = (await readFile(join(dir, 'requests'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as [string, { [key: string]: unknown } | undefined]);
 
-    assert.match(first ?? '', /^exec --json .* -$/);
-    assert.match(second ?? '', /^exec resume --json .* thread-9 -$/);
+    assert.deepEqual(
+      requests.map(([method]) => method),
+      [
+        'initialize',
+        'initialized',
+        'thread/start',
+        'turn/start',
+        'initialize',
+        'initialized',
+        'thread/resume',
+        'turn/start',
+      ]
+    );
+    // The app names itself, and asks nobody when the person has not let agents act.
+    assert.deepEqual(requests[0]?.[1], {
+      clientInfo: { name: 'flexkit_studio', title: 'Flexkit Studio', version: '1' },
+    });
+    assert.equal(requests[2]?.[1]?.approvalPolicy, 'never');
+    assert.equal(requests[6]?.[1]?.threadId, 'thread-9');
+  } finally {
+    chats.shutdown();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Codex runs with the home the app gives it, not the person's own", async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'flexkit-local-chats-'));
+  const program = await fakeCodex(dir, [], { record: ['CODEX_HOME'] });
+  const chats = createLocalAgentChats({
+    dir: join(dir, 'chats'),
+    workspaceDir: (projectId) => join(dir, 'workspaces', projectId),
+    launch: () =>
+      Promise.resolve({
+        definition: LOCAL_AGENTS[1]!,
+        path: program,
+        searchPath: '/usr/bin:/bin',
+        env: { CODEX_HOME: '/own/home' },
+      }),
+    drivers: { codex: codexDriver },
+    env: { PATH: '/usr/bin:/bin', CODEX_HOME: '/the/persons/own' },
   });
+
+  try {
+    const { chat, turn } = await chats.start('project1', { content: 'hello', modelId: `${LOCAL_MODEL_PREFIX}codex` });
+
+    await readStream(chats.stream(chat.id, turn.workflowRunId, 0));
+
+    const started = (await readFile(join(dir, 'started'), 'utf8')).trim();
+
+    assert.match(started, /^app-server .* \| \/own\/home$/);
+  } finally {
+    chats.shutdown();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("a turn gets a relay session for as long as it runs, and its tool calls become the chat's tool lines", async () => {
-  const script = `
-cat > /dev/null
-echo "$@" | grep -q 'http://relay/proj' && echo '{"type":"thread.started","thread_id":"t"}'
-echo '{"type":"item.started","item":{"id":"item_1","type":"mcp_tool_call","server":"flexkit","tool":"search_schema","arguments":{"query":"entities"}}}'
-echo '{"type":"item.completed","item":{"id":"item_1","type":"mcp_tool_call","server":"flexkit","tool":"search_schema","arguments":{"query":"entities"},"status":"completed","error":null}}'
-echo '{"type":"item.completed","item":{"id":"item_2","type":"mcp_tool_call","server":"flexkit","tool":"list_automations","arguments":{},"status":"failed","error":{"message":"No access"}}}'
-echo '{"type":"item.started","item":{"id":"item_4","type":"mcp_tool_call","server":"flexkit","tool":"load_rich_output","arguments":{}}}'
-echo '{"type":"item.completed","item":{"id":"item_4","type":"mcp_tool_call","server":"flexkit","tool":"load_rich_output","arguments":{},"status":"completed","error":null}}'
-echo '{"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":"Done"}}'
-echo '{"type":"turn.completed","usage":{}}'
-`;
+  const call = (id: string, tool: string, args: object, end: object | null = null): object => ({
+    type: 'mcpToolCall',
+    id,
+    server: 'flexkit',
+    tool,
+    arguments: args,
+    ...(end ?? {}),
+  });
   const dir = await mkdtemp(join(tmpdir(), 'flexkit-local-chats-'));
-  const program = join(dir, 'codex');
   const sessions: string[] = [];
-
-  await writeFile(program, `#!/bin/sh\n${script}\n`);
-  await chmod(program, 0o755);
+  const program = await fakeCodex(dir, [
+    codexItem('item/started', call('item_1', 'search_schema', { query: 'entities' })),
+    codexItem(
+      'item/completed',
+      call('item_1', 'search_schema', { query: 'entities' }, { status: 'completed', error: null })
+    ),
+    codexItem(
+      'item/completed',
+      call('item_2', 'list_automations', {}, { status: 'failed', error: { message: 'No access' } })
+    ),
+    codexItem('item/started', call('item_4', 'load_rich_output', {})),
+    codexItem('item/completed', call('item_4', 'load_rich_output', {}, { status: 'completed', error: null })),
+    codexItem('item/completed', { type: 'agentMessage', id: 'msg_1', text: 'Done' }),
+  ]);
 
   const chats = createLocalAgentChats({
     dir: join(dir, 'chats'),
     workspaceDir: (projectId) => join(dir, 'workspaces', projectId),
-    launch: () => Promise.resolve({ definition: LOCAL_AGENTS[1]!, path: program, searchPath: '/usr/bin:/bin' }),
+    launch: () =>
+      Promise.resolve({ definition: LOCAL_AGENTS[1]!, path: program, searchPath: '/usr/bin:/bin', env: {} }),
     drivers: { codex: codexDriver },
     relay: {
       open: (projectId) => {
@@ -468,9 +518,9 @@ echo '{"type":"turn.completed","usage":{}}'
         ['data-search-schema', 'item_1', 'done'],
         ['data-plugin-call', 'item_2', 'loading'],
         ['data-plugin-call', 'item_2', 'error'],
-        ['text-start', 'text-1', undefined],
-        ['text-delta', 'text-1', undefined],
-        ['text-end', 'text-1', undefined],
+        ['text-start', 'msg_1', undefined],
+        ['text-delta', 'msg_1', undefined],
+        ['text-end', 'msg_1', undefined],
         ['finish', undefined, undefined],
       ]
     );
@@ -489,8 +539,8 @@ echo '{"type":"turn.completed","usage":{}}'
       { type: 'text', text: 'Done' },
     ]);
     assert.equal(reply?.textContent, 'Done');
-    // The session id shows the relay URL reached the program.
-    assert.equal((await chats.send('proj1', chat.id, { content: 'again' })) !== null, true);
+    // The relay's address reached the program in its arguments.
+    assert.match(await readFile(join(dir, 'started'), 'utf8'), /mcp_servers\.flexkit\.url="http:\/\/relay\/proj1"/);
 
     // Without a way to Flexkit the turn still runs, with no tools.
     const offline = await chats.start('offline', { content: 'hi', modelId: `${LOCAL_MODEL_PREFIX}codex` });
@@ -562,28 +612,15 @@ async function firstApprovalId(chats: LocalAgentChats, chatId: string, runId: st
 
 test('a change the agent asks for waits in the chat for the person, and ends with the turn', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'flexkit-local-chats-'));
-  const program = join(dir, 'codex');
   let ask: ((request: { tool: string; message: string }) => Promise<string>) | undefined;
-
   // Long enough for two questions to be asked and one answered; the other is left open.
-  await writeFile(
-    program,
-    [
-      '#!/bin/sh',
-      'cat > /dev/null',
-      `echo "$FLEXKIT_RELAY_KEY $MCP_TOOL_TIMEOUT" > "${dir}/env"`,
-      `echo '{"type":"thread.started","thread_id":"t"}'`,
-      'sleep 1',
-      `echo '{"type":"turn.completed","usage":{}}'`,
-      '',
-    ].join('\n')
-  );
-  await chmod(program, 0o755);
+  const program = await fakeCodex(dir, [], { waitMs: 1000, record: ['FLEXKIT_RELAY_KEY', 'MCP_TOOL_TIMEOUT'] });
 
   const chats = createLocalAgentChats({
     dir: join(dir, 'chats'),
     workspaceDir: (projectId) => join(dir, 'workspaces', projectId),
-    launch: () => Promise.resolve({ definition: LOCAL_AGENTS[1]!, path: program, searchPath: '/usr/bin:/bin' }),
+    launch: () =>
+      Promise.resolve({ definition: LOCAL_AGENTS[1]!, path: program, searchPath: '/usr/bin:/bin', env: {} }),
     drivers: { codex: codexDriver },
     relay: {
       open: (_projectId, options) => {
@@ -641,7 +678,7 @@ test('a change the agent asks for waits in the chat for the person, and ends wit
     // Answered already: there is nothing left to decide.
     assert.equal(await chats.decide('proj1', chat.id, id, 'approve'), null);
     // The key reached the program in its environment, with the time it may wait for an answer.
-    assert.equal((await readFile(join(dir, 'env'), 'utf8')).trim(), 'the-key 660000');
+    assert.match(await readFile(join(dir, 'started'), 'utf8'), / \| the-key \| 660000\n$/);
   } finally {
     chats.shutdown();
     await rm(dir, { recursive: true, force: true });

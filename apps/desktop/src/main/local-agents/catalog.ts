@@ -23,6 +23,13 @@ export interface LocalAgentDefinition {
   isSignedIn: (result: LocalAgentCommandResult) => boolean;
   /** What the person runs in a terminal to sign in: always the vendor's own flow. */
   signInCommand: string;
+  /**
+   * The variable that names the folder the program keeps its sign-in and
+   * settings in. When set, the app gives the program a folder of its own, so
+   * a chat loads none of the person's own setup, and the person signs in
+   * once more for that folder.
+   */
+  homeEnv?: string;
   installUrl: string;
   /** The app has a driver that runs chats with it. */
   chat: boolean;
@@ -67,6 +74,8 @@ export const LOCAL_AGENTS: readonly LocalAgentDefinition[] = [
     statusArgs: ['login', 'status'],
     isSignedIn: ({ code }) => code === 0,
     signInCommand: 'codex login',
+    // The app server cannot leave the person's own config and MCP servers out; a home of its own has none.
+    homeEnv: 'CODEX_HOME',
     installUrl: 'https://developers.openai.com/codex',
     chat: true,
   },

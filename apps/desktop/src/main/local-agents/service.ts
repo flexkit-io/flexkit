@@ -1,3 +1,4 @@
+import { mkdir } from 'node:fs/promises';
 import { delimiter } from 'node:path';
 import { detectAgent, readShellPath, searchDirs } from './detect.ts';
 import type { DetectDeps, LocalAgentDetection } from './detect.ts';
@@ -21,6 +22,8 @@ export interface LocalAgentStatus {
   /** The location was picked by the person, not found by the lookup. */
   customPath: boolean;
   signInCommand: string;
+  /** Why signing in here is apart from the person's own sign-in, when it is. */
+  signInNote?: string;
   installUrl: string;
   /** The app can run chats with it. */
   chat: boolean;
@@ -50,6 +53,13 @@ export interface LocalAgentLaunch {
   path: string;
   /** The PATH the program gets: the person's login shell's, plus the common install folders. */
   searchPath: string;
+  /** Variables the program is started with on top of the app's own, such as its own home folder. */
+  env: { [name: string]: string };
+}
+
+/** A value as one word of a shell command, for a command the person copies into a terminal. */
+function shellWord(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 export function createLocalAgentService({
@@ -57,8 +67,14 @@ export function createLocalAgentService({
   settings,
   deps,
   pickFile,
+  homeDir,
   now = Date.now,
 }: {
+  /**
+   * The folder an agent with a home of its own keeps its sign-in in. Without
+   * it such an agent uses the person's own home, as in their terminal.
+   */
+  homeDir?: (definition: LocalAgentDefinition) => string;
   definitions: readonly LocalAgentDefinition[];
   settings: LocalAgentSettingsStore;
   deps: DetectDeps;
@@ -76,6 +92,11 @@ export function createLocalAgentService({
     return dirs;
   }
 
+  /** The variables an agent is started with, here and in a chat. */
+  function ownEnv(definition: LocalAgentDefinition): { [name: string]: string } {
+    return definition.homeEnv && homeDir ? { [definition.homeEnv]: homeDir(definition) } : {};
+  }
+
   async function detect(
     definition: LocalAgentDefinition,
     customPath: string | undefined,
@@ -87,7 +108,12 @@ export function createLocalAgentService({
       return cached.detection;
     }
 
-    const detection = await detectAgent(definition, { customPath, dirs: await getDirs(), deps });
+    const env = ownEnv(definition);
+
+    // The folder has to be there for the program's own sign-in command to use it.
+    await Promise.all(Object.values(env).map((dir) => mkdir(dir, { recursive: true, mode: 0o700 }).catch(() => null)));
+
+    const detection = await detectAgent(definition, { customPath, dirs: await getDirs(), deps, env });
 
     detections.set(definition.id, { at: now(), path: customPath, detection });
 
@@ -107,7 +133,15 @@ export function createLocalAgentService({
       signedIn: detection.signedIn,
       path: detection.path,
       customPath: setting?.path !== undefined,
-      signInCommand: definition.signInCommand,
+      signInCommand: [
+        ...Object.entries(ownEnv(definition)).map(([name, value]) => `${name}=${shellWord(value)}`),
+        definition.signInCommand,
+      ].join(' '),
+      ...(Object.keys(ownEnv(definition)).length > 0
+        ? {
+            signInNote: `Flexkit keeps a separate ${definition.name} sign-in, so your own ${definition.name} setup stays out of chats.`,
+          }
+        : {}),
       installUrl: definition.installUrl,
       chat: definition.chat,
     };
@@ -136,7 +170,12 @@ export function createLocalAgentService({
         throw new LocalAgentRefusal(`${definition.name} was not found on this computer.`);
       }
 
-      return { definition, path: current.path, searchPath: (await getDirs()).join(delimiter) };
+      return {
+        definition,
+        path: current.path,
+        searchPath: (await getDirs()).join(delimiter),
+        env: ownEnv(definition),
+      };
     },
     setEnabled: async (id, enabled) => {
       const definition = find(id);
@@ -167,7 +206,12 @@ export function createLocalAgentService({
         return status(definition, false);
       }
 
-      const detection = await detectAgent(definition, { customPath: path, dirs: await getDirs(), deps });
+      const detection = await detectAgent(definition, {
+        customPath: path,
+        dirs: await getDirs(),
+        deps,
+        env: ownEnv(definition),
+      });
 
       if (!detection.installed) {
         throw new LocalAgentRefusal(

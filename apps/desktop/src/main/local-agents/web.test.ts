@@ -6,7 +6,6 @@ import { test } from 'node:test';
 import { LOCAL_AGENTS } from './catalog.ts';
 import { createLocalAgentChats, LOCAL_MODEL_PREFIX } from './chats.ts';
 import { createClaudeCodeTranslator } from './claude-code.ts';
-import { createCodexTranslator } from './codex.ts';
 import type { AgentDriver, ChatChunk } from './driver.ts';
 
 test("Claude Code's web tools are reported as activity and as a record of what went to the web", () => {
@@ -35,42 +34,6 @@ test("Claude Code's web tools are reported as activity and as a record of what w
     { type: 'web', kind: 'page', text: 'https://nodejs.org/en/about' },
     { type: 'activity', id: 't3', label: 'Reading a web page' },
   ]);
-});
-
-test('Codex says what a web search was when it is done, and that is when it is recorded', () => {
-  const translator = createCodexTranslator();
-  const lines = [
-    { type: 'item.started', item: { id: 'w1', type: 'web_search', query: '', action: { type: 'other' } } },
-    {
-      type: 'item.completed',
-      item: { id: 'w1', type: 'web_search', query: 'node lts', action: { type: 'search', query: 'node lts' } },
-    },
-    { type: 'item.started', item: { id: 'w2', type: 'web_search', query: '', action: { type: 'other' } } },
-    {
-      type: 'item.completed',
-      item: {
-        id: 'w2',
-        type: 'web_search',
-        query: 'https://example.com/',
-        action: { type: 'open_page', url: 'https://example.com/' },
-      },
-    },
-    { type: 'item.completed', item: { id: 'w3', type: 'web_search', query: '', action: { type: 'other' } } },
-  ];
-
-  assert.deepEqual(
-    lines.flatMap((line) => translator.push(JSON.stringify(line))),
-    [
-      { type: 'activity', id: 'w1', label: 'Using the web' },
-      { type: 'web', kind: 'search', text: 'node lts' },
-      { type: 'tool-result', id: 'w1', error: null },
-      { type: 'activity', id: 'w2', label: 'Using the web' },
-      { type: 'web', kind: 'page', text: 'https://example.com/' },
-      { type: 'tool-result', id: 'w2', error: null },
-      { type: 'activity', id: 'w3', label: 'Using the web' },
-      { type: 'tool-result', id: 'w3', error: null },
-    ]
-  );
 });
 
 test('a reply keeps one record of its searches and pages, in order', async () => {
@@ -103,7 +66,8 @@ test('a reply keeps one record of its searches and pages, in order', async () =>
     const chats = createLocalAgentChats({
       dir: join(dir, 'chats'),
       workspaceDir: (projectId) => join(dir, 'workspaces', projectId),
-      launch: () => Promise.resolve({ definition: LOCAL_AGENTS[0]!, path: '/bin/true', searchPath: '/usr/bin:/bin' }),
+      launch: () =>
+        Promise.resolve({ definition: LOCAL_AGENTS[0]!, path: '/bin/true', searchPath: '/usr/bin:/bin', env: {} }),
       drivers: { 'claude-code': driver },
       env: {},
     });

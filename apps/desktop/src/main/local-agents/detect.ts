@@ -130,7 +130,18 @@ async function findCommand(command: string, dirs: string[], deps: DetectDeps): P
  */
 export async function detectAgent(
   definition: LocalAgentDefinition,
-  { customPath, dirs, deps }: { customPath?: string; dirs: string[]; deps: DetectDeps }
+  {
+    customPath,
+    dirs,
+    deps,
+    env = {},
+  }: {
+    customPath?: string;
+    dirs: string[];
+    deps: DetectDeps;
+    /** Variables the program gets on top of the app's own, such as its own home folder. */
+    env?: { [name: string]: string };
+  }
 ): Promise<LocalAgentDetection> {
   const path = customPath ?? (await findCommand(definition.command, dirs, deps));
 
@@ -139,7 +150,7 @@ export async function detectAgent(
   }
 
   // The programs find their own helpers (`node`, for one) on this PATH.
-  const options = { env: { ...deps.env, PATH: dirs.join(delimiter) }, timeoutMs: COMMAND_TIMEOUT_MS };
+  const options = { env: { ...deps.env, ...env, PATH: dirs.join(delimiter) }, timeoutMs: COMMAND_TIMEOUT_MS };
   const version = await deps.run(path, definition.versionArgs, options);
 
   if (version.code !== 0) {

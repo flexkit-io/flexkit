@@ -394,12 +394,12 @@ export function createLocalAgentChats({
         ?.open(projectId, {
           onApproval: askPerson,
           local:
-            // Claude Code always gets its permission tool: the app checks every page it fetches there.
+            // Claude Code always gets its permission tool: the app checks every page it fetches there. Codex
+            // gets its command tool only when the person lets agents act.
             driver.actions !== undefined && (acting || driver.actions === 'permission-prompt')
               ? createLocalActions({
                   style: driver.actions,
                   actions: acting,
-                  folders: readable,
                   // A command runs where the person's files are, or in the turn's own empty folder.
                   cwd: readable[0] ?? cwd,
                   // Without the relay key, which is the agent's alone.
@@ -467,6 +467,7 @@ export function createLocalAgentChats({
       // The relay key goes in the environment, which other people on the computer cannot read.
       env: {
         ...environment,
+        ...target.env,
         ...(mcp
           ? {
               [RELAY_KEY_ENV]: mcp.key,
@@ -482,6 +483,7 @@ export function createLocalAgentChats({
         ? { url: mcp.url, writes: true, localUrl: mcp.localUrl, actionsUrl: acting ? mcp.localUrl : null }
         : null,
       folders: readable,
+      approve: acting ? askPerson : null,
       onChunk: (chunk) => {
         if (chunk.type === 'tool-call' || chunk.type === 'activity') {
           const part: ToolPart | null =

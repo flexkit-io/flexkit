@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { request as httpRequest } from 'node:http';
 import { test } from 'node:test';
 import { claudeCodeArgs, createClaudeCodeTranslator } from './claude-code.ts';
-import { codexArgs, createCodexTranslator } from './codex.ts';
+import { codexArgs } from './codex.ts';
 import { createGrantExchange, createMcpRelay, isPlatformMcpUrl } from './relay.ts';
 import type { ApprovalAnswer, McpGrant, McpRelaySession, ToolCaller } from './relay.ts';
 
@@ -356,7 +356,7 @@ test('the exchange sends the session only to the platform and accepts only its M
 test('with a relay URL both agents get Flexkit as their only MCP server', () => {
   const url = 'http://127.0.0.1:5000/mcp';
   const claude = claudeCodeArgs({ sessionId: 's', resume: false, mcp: { url, writes: true } });
-  const codex = codexArgs({ sessionId: null, mcp: { url, writes: true } });
+  const codex = codexArgs({ mcp: { url, writes: true } });
 
   // Each agent is told where its key is, not what it is.
   assert.deepEqual(JSON.parse(claude[claude.indexOf('--mcp-config') + 1] ?? ''), {
@@ -366,7 +366,7 @@ test('with a relay URL both agents get Flexkit as their only MCP server', () => 
   // Codex leaves the asking to the relay, and waits as long as the person has to answer.
   assert.ok(codex.includes('mcp_servers.flexkit.default_tools_approval_mode="approve"'));
   assert.ok(codex.includes('mcp_servers.flexkit.tool_timeout_sec=660'));
-  assert.ok(!codexArgs({ sessionId: null, mcp: { url, writes: false } }).some((arg) => arg.includes('approval_mode')));
+  assert.ok(!codexArgs({ mcp: { url, writes: false } }).some((arg) => arg.includes('approval_mode')));
   assert.equal(claude[claude.indexOf('--allowedTools') + 1], 'mcp__flexkit');
   assert.ok(claude.includes('--strict-mcp-config') && claude.includes('--restricted'));
   // It would turn the relay off too.
@@ -375,7 +375,7 @@ test('with a relay URL both agents get Flexkit as their only MCP server', () => 
   assert.ok(claudeCodeArgs({ sessionId: 's', resume: false }).includes('--safe-mode'));
 
   assert.ok(codex.includes(`mcp_servers.flexkit.url="${url}"`));
-  assert.ok(!codexArgs({ sessionId: null }).some((arg) => arg.startsWith('mcp_servers')));
+  assert.ok(!codexArgs({}).some((arg) => arg.startsWith('mcp_servers')));
 });
 
 test('Claude Code tool calls are reported with their input and result', () => {
@@ -425,51 +425,5 @@ test('Claude Code tool calls are reported with their input and result', () => {
     { type: 'tool-call', id: 'toolu_2', name: 'execute_graphql_query', input: {} },
     { type: 'tool-result', id: 'toolu_1', error: null },
     { type: 'tool-result', id: 'toolu_2', error: 'Unknown field' },
-  ]);
-});
-
-test('Codex tool calls are reported once, and only for Flexkit', () => {
-  const translator = createCodexTranslator();
-  const item = (type: string, value: object): string =>
-    JSON.stringify({ type, item: { type: 'mcp_tool_call', ...value } });
-  const chunks = [
-    item('item.started', {
-      id: 'item_1',
-      server: 'flexkit',
-      tool: 'search_schema',
-      arguments: { query: 'x' },
-      status: 'in_progress',
-    }),
-    item('item.completed', {
-      id: 'item_1',
-      server: 'flexkit',
-      tool: 'search_schema',
-      arguments: { query: 'x' },
-      status: 'completed',
-      error: null,
-    }),
-    item('item.completed', {
-      id: 'item_2',
-      server: 'flexkit',
-      tool: 'execute_graphql_query',
-      arguments: {},
-      status: 'failed',
-      error: { message: 'Unknown field' },
-    }),
-    item('item.completed', {
-      id: 'item_3',
-      server: 'other',
-      tool: 'x',
-      arguments: {},
-      status: 'completed',
-      error: null,
-    }),
-  ].flatMap((line) => translator.push(line));
-
-  assert.deepEqual(chunks, [
-    { type: 'tool-call', id: 'item_1', name: 'search_schema', input: { query: 'x' } },
-    { type: 'tool-result', id: 'item_1', error: null },
-    { type: 'tool-call', id: 'item_2', name: 'execute_graphql_query', input: {} },
-    { type: 'tool-result', id: 'item_2', error: 'Unknown field' },
   ]);
 });

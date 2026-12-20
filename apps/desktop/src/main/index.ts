@@ -57,6 +57,7 @@ function createLocalAgents(): { handle: LocalAgentHandler; shutdown: () => void 
     ),
     deps: defaultDetectDeps(),
     // The program to run is picked in the system's own dialog, never named by the page.
+    homeDir: (definition) => join(root, `${definition.id}-home`),
     pickFile: async (agent) => {
       const window = getWindow();
       const options = {

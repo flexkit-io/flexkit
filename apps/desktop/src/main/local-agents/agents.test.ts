@@ -24,20 +24,24 @@ function definition(id: string): LocalAgentDefinition {
 function fakeDeps(
   programs: { [path: string]: (args: string[]) => LocalAgentCommandResult },
   overrides: Partial<DetectDeps> = {}
-): DetectDeps & { runs: string[] } {
+): DetectDeps & { runs: string[]; homes: (string | undefined)[] } {
   const runs: string[] = [];
+  /** The Codex home each program was started with. */
+  const homes: (string | undefined)[] = [];
 
   return {
     env: { PATH: '/usr/bin', SHELL: '/bin/zsh' },
     platform: 'darwin',
     home: '/Users/someone',
     isExecutable: (path) => Promise.resolve(path in programs),
-    run: (file, args) => {
+    run: (file, args, options) => {
       runs.push(`${file} ${args.join(' ')}`);
+      homes.push(options.env.CODEX_HOME);
 
       return Promise.resolve(programs[file]?.(args) ?? { code: null, stdout: '' });
     },
     runs,
+    homes,
     ...overrides,
   };
 }
@@ -310,4 +314,42 @@ test('a picked program must answer as the agent, and resetting it goes back to t
       assert.equal(await service.resetPath('unknown'), null);
     }
   );
+});
+
+test("an agent with a home of its own is checked and signed in to there, not in the person's own", async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'flexkit-local-agents-'));
+  const home = join(dir, "it's home", 'codex-home');
+  const deps = fakeDeps({
+    '/bin/zsh': () => ({ code: 0, stdout: '__FLEXKIT_PATH__/custom__FLEXKIT_PATH__' }),
+    '/custom/claude': claudeProgram(true),
+    '/custom/codex': (args) =>
+      args[0] === '--version' ? { code: 0, stdout: 'codex-cli 0.178.0' } : { code: 1, stdout: '' },
+  });
+
+  try {
+    const service = createLocalAgentService({
+      definitions: LOCAL_AGENTS,
+      settings: createLocalAgentSettingsStore(join(dir, 'local-agents.json'), IDS),
+      deps,
+      pickFile: () => Promise.resolve(null),
+      homeDir: (agent) => join(dir, "it's home", `${agent.id}-home`),
+    });
+    const [claude, codex] = await service.list();
+
+    // Only Codex has one: Claude Code can leave the person's setup out by itself.
+    assert.equal(claude?.signInCommand, 'claude auth login');
+    assert.equal(codex?.signedIn, false);
+    // Safe to paste into a shell whatever the folder is called.
+    assert.equal(codex?.signInCommand, `CODEX_HOME='${home.replace("'", "'\\''")}' codex login`);
+    assert.deepEqual([...new Set(deps.homes)], [undefined, home]);
+    // The folder is there for the sign-in to use, and private.
+    assert.equal((await stat(home)).mode & 0o777, 0o700);
+
+    await service.setEnabled('codex', true);
+    assert.deepEqual((await service.launch('codex')).env, { CODEX_HOME: home });
+    await service.setEnabled('claude-code', true);
+    assert.deepEqual((await service.launch('claude-code')).env, {});
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

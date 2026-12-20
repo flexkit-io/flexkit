@@ -57,8 +57,9 @@ function AgentNote({ agent }: { agent: LocalAgent }): JSX.Element | null {
   if (!agent.signedIn) {
     return (
       <p className="fk:text-xs fk:text-amber-600">
-        Signed out. Run <code className="fk:rounded fk:bg-muted fk:px-1 fk:font-mono">{agent.signInCommand}</code> in a
-        terminal, then refresh.
+        Signed out. Run{' '}
+        <code className="fk:rounded fk:bg-muted fk:px-1 fk:font-mono fk:break-all">{agent.signInCommand}</code> in a
+        terminal, then refresh.{agent.signInNote ? ` ${agent.signInNote}` : ''}
       </p>
     );
   }

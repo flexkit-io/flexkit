@@ -21,6 +21,8 @@ export interface LocalAgent {
   /** The person picked the program's location themselves. */
   customPath: boolean;
   signInCommand: string;
+  /** Why signing in here is apart from the person's own sign-in, when it is. Absent in older desktop apps. */
+  signInNote?: string;
   installUrl: string;
 }
 

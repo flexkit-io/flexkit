@@ -8,11 +8,10 @@
  * - Claude Code has its own tools for files and commands and asks before it
  *   uses them. It is told to send those questions to the `approve` tool here
  *   (`--permission-prompt-tool`), so the person answers them in the chat.
- * - Codex has nobody to ask when it runs one turn at a time, and its app
- *   server, which does ask, would send the app's name to its provider and
- *   load the person's own Codex setup. So Codex keeps its read-only sandbox
- *   and gets two tools here, `write_file` and `run_command`, which the app
- *   carries out itself once the person approves.
+ * - Codex asks the app directly before it changes a file (see `codex.ts`),
+ *   but its commands stay inside its sandbox even when approved. So it gets
+ *   one tool here, `run_command`, for a command that needs more than the
+ *   sandbox allows; the app carries that out itself once the person approves.
  *
  * Either way the question shows exactly what will happen: the command as it
  * will run, or the file and its new text.
@@ -20,13 +19,13 @@
 
 import { spawn } from 'node:child_process';
 import { lookup as dnsLookup } from 'node:dns/promises';
-import { lstat, realpath, writeFile } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
 import { BlockList, isIP } from 'node:net';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ApprovalAnswer, ApprovalRequest } from './relay.ts';
 
 /** How an agent gets to change files and run commands. */
-export type LocalActionStyle = 'permission-prompt' | 'tools';
+export type LocalActionStyle = 'permission-prompt' | 'command';
 
 /** The name the local MCP server has in an agent's configuration. */
 export const LOCAL_SERVER_NAME = 'flexkit_local';
@@ -53,7 +52,6 @@ interface ToolResult {
 
 /** How much of a file's new text or a command's output is shown or returned. */
 const PREVIEW_LIMIT = 4_000;
-const FILE_LIMIT = 1024 * 1024;
 const OUTPUT_LIMIT = 64 * 1024;
 const COMMAND_TIMEOUT_MS = 2 * 60 * 1000;
 
@@ -85,6 +83,34 @@ function commandQuestion(command: string): string {
 
 function writeQuestion(path: string, content: string): string {
   return `Create or replace this file?\n\n${path}\n\nNew contents:\n${preview(content)}`;
+}
+
+/** One file an agent wants to add, change, delete or move. */
+export interface FileChange {
+  path: string;
+  kind: 'add' | 'update' | 'delete';
+  /** Where the file goes when the change also moves it. */
+  movedTo?: string | null;
+  /** The new text of an added file, or what changes in an existing one. */
+  diff: string;
+}
+
+/** The question for a set of file changes, each with what changes in it. */
+export function fileChangeQuestion(changes: readonly FileChange[]): string {
+  const [only] = changes;
+
+  if (changes.length === 1 && only?.kind === 'add') {
+    return writeQuestion(only.path, only.diff);
+  }
+
+  return [
+    changes.length === 1 ? 'Make this change to a file?' : 'Make these changes to files?',
+    ...changes.map((change) =>
+      change.kind === 'delete'
+        ? `Delete ${change.path}`
+        : `${change.kind === 'add' ? 'Create' : 'Change'} ${change.path}${change.movedTo ? ` and move it to ${change.movedTo}` : ''}:\n${preview(change.diff)}`
+    ),
+  ].join('\n\n');
 }
 
 /**
@@ -252,7 +278,6 @@ const UNANSWERED = 'The person did not answer, so nothing was done.';
 export function createLocalActions({
   style,
   actions = true,
-  folders,
   cwd,
   env,
   shell = '/bin/sh',
@@ -266,8 +291,6 @@ export function createLocalActions({
    * without asking the person.
    */
   actions?: boolean;
-  /** The folders the person shares. Files can be written there and nowhere else. */
-  folders: readonly string[];
   /** Where an approved command runs. */
   cwd: string;
   /** The environment an approved command gets. */
@@ -324,19 +347,6 @@ export function createLocalActions({
   return {
     tools: [
       {
-        name: 'write_file',
-        description:
-          'Creates or replaces a text file in one of the folders the person shares. The person is asked to approve first and sees the whole file.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            path: { type: 'string', description: 'An absolute path inside a shared folder.' },
-            content: { type: 'string', description: 'The whole new text of the file.' },
-          },
-          required: ['path', 'content'],
-        },
-      },
-      {
         name: 'run_command',
         description:
           "Runs one shell command on the person's computer. The person is asked to approve first and sees the exact command.",
@@ -356,43 +366,6 @@ export function createLocalActions({
         const answer = await ask({ tool: name, message: commandQuestion(command) }).catch(() => 'cancel' as const);
 
         return answer === 'accept' ? runCommand(command, { cwd, env, shell }) : refused(answer);
-      }
-
-      if (name === 'write_file' && typeof input.path === 'string' && typeof input.content === 'string') {
-        const { content } = input;
-        const target = await writablePath(folders, input.path);
-
-        if (target === null) {
-          return text('That file is not in a folder the person shares, so it cannot be written.', true);
-        }
-
-        if (Buffer.byteLength(content) > FILE_LIMIT) {
-          return text('That file is too large to write this way.', true);
-        }
-
-        const answer = await ask({ tool: name, message: writeQuestion(target, content) }).catch(
-          () => 'cancel' as const
-        );
-
-        if (answer !== 'accept') {
-          return refused(answer);
-        }
-
-        // Checked again: the answer can come minutes after the question.
-        if ((await writablePath(folders, target)) !== target) {
-          return text('That file is no longer in a folder the person shares.', true);
-        }
-
-        try {
-          await writeFile(target, content);
-        } catch (error) {
-          return text(
-            `The file could not be written: ${error instanceof Error ? error.message : 'unknown error'}`,
-            true
-          );
-        }
-
-        return text(`Wrote ${target}`);
       }
 
       return text('Unknown tool, or its input is missing something.', true);

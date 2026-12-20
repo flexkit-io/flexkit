@@ -10,6 +10,7 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import type { LocalActionStyle } from './local-actions.ts';
+import type { ApprovalAnswer, ApprovalRequest } from './relay.ts';
 
 /**
  * What a turn reports as it runs. Text and reasoning are chunks of the chat
@@ -130,6 +131,12 @@ export interface TurnInput {
   folders: string[];
   /** The relay through which the agent reaches Flexkit's tools; null to run without them. */
   mcp: McpAccess | null;
+  /**
+   * Puts something the agent wants to do on this computer to the person, in
+   * the chat, and waits for their answer. Null when the person has not let
+   * agents ask to change files and run commands.
+   */
+  approve: ((request: ApprovalRequest) => Promise<ApprovalAnswer>) | null;
   onChunk: (chunk: ChatChunk) => void;
 }
 

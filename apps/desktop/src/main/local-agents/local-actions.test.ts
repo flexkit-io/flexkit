@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { claudeCodeArgs } from './claude-code.ts';
-import { codexArgs } from './codex.ts';
 import { createLocalAgentFolders } from './folders.ts';
 import { createLocalActions, permissionQuestion, webAddressProblem, writablePath } from './local-actions.ts';
 import type { ApprovalAnswer, ApprovalRequest } from './relay.ts';
@@ -65,7 +64,7 @@ test("Claude Code's permission question is answered by the person, and its own t
     ['cancel', 'deny'],
   ] as const) {
     const { asked, ask } = asker(answer);
-    const local = createLocalActions({ style: 'permission-prompt', folders: [], cwd: '/', env: {}, ask });
+    const local = createLocalActions({ style: 'permission-prompt', cwd: '/', env: {}, ask });
     const input = { command: 'flexkit --version' };
     const decided = JSON.parse(textOf(await local.call('approve', { tool_name: 'Bash', input }))) as {
       behavior: string;
@@ -78,7 +77,7 @@ test("Claude Code's permission question is answered by the person, and its own t
   }
 
   const { asked, ask } = asker('accept');
-  const local = createLocalActions({ style: 'permission-prompt', folders: [], cwd: '/', env: {}, ask });
+  const local = createLocalActions({ style: 'permission-prompt', cwd: '/', env: {}, ask });
 
   for (const args of [{ tool_name: 'mcp__flexkit_local__approve', input: {} }, { input: {} }, null]) {
     assert.equal((JSON.parse(textOf(await local.call('approve', args))) as { behavior: string }).behavior, 'deny');
@@ -125,63 +124,35 @@ test('a file is written only inside a shared folder, and never through a link', 
   });
 });
 
-test('Codex writes a file and runs a command through the app, each after the person approves', async () => {
+test('Codex runs a command through the app only after the person approves', async () => {
   await withDir(async (dir) => {
-    const shared = join(dir, 'shared');
-
-    await mkdir(shared);
+    await writeFile(join(dir, 'note.txt'), 'hello');
 
     const yes = asker('accept');
-    const local = createLocalActions({
-      style: 'tools',
-      folders: [shared],
-      cwd: shared,
-      env: { PATH: '/usr/bin:/bin' },
-      ask: yes.ask,
-    });
+    const local = createLocalActions({ style: 'command', cwd: dir, env: { PATH: '/usr/bin:/bin' }, ask: yes.ask });
 
+    // Files are Codex's own to change, asking first; the app only runs commands for it.
     assert.deepEqual(
       local.tools.map((tool) => tool.name),
-      ['write_file', 'run_command']
-    );
-
-    const written = await local.call('write_file', { path: join(shared, 'note.txt'), content: 'hello' });
-
-    assert.equal(written.isError, undefined);
-    assert.equal(await readFile(join(shared, 'note.txt'), 'utf8'), 'hello');
-    assert.equal(
-      yes.asked[0]?.message,
-      `Create or replace this file?\n\n${join(shared, 'note.txt')}\n\nNew contents:\nhello`
+      ['run_command']
     );
 
     const ran = await local.call('run_command', { command: 'cat note.txt && pwd' });
 
-    assert.equal(textOf(ran), `Exit code 0\nhello${shared}\n`);
-    assert.equal(yes.asked[1]?.message, 'Run this command on your computer?\n\ncat note.txt && pwd');
+    assert.equal(textOf(ran), `Exit code 0\nhello${dir}\n`);
+    assert.equal(yes.asked[0]?.message, 'Run this command on your computer?\n\ncat note.txt && pwd');
     assert.equal((await local.call('run_command', { command: 'exit 3' })).isError, true);
-
-    // Outside a shared folder nobody is even asked.
-    const before = yes.asked.length;
-    const refused = await local.call('write_file', { path: join(dir, 'elsewhere.txt'), content: 'x' });
-
-    assert.equal(refused.isError, true);
-    assert.equal(yes.asked.length, before);
+    assert.equal((await local.call('write_file', { path: join(dir, 'x.txt'), content: 'x' })).isError, true);
+    assert.equal((await local.call('run_command', { command: '  ' })).isError, true);
+    assert.equal(yes.asked.length, 2);
 
     for (const answer of ['decline', 'cancel'] as const) {
       const no = asker(answer);
-      const guarded = createLocalActions({
-        style: 'tools',
-        folders: [shared],
-        cwd: shared,
-        env: { PATH: '/usr/bin:/bin' },
-        ask: no.ask,
-      });
+      const guarded = createLocalActions({ style: 'command', cwd: dir, env: { PATH: '/usr/bin:/bin' }, ask: no.ask });
 
-      assert.equal((await guarded.call('write_file', { path: join(shared, 'no.txt'), content: 'x' })).isError, true);
       assert.equal((await guarded.call('run_command', { command: 'touch ran.txt' })).isError, true);
-      assert.equal(no.asked.length, 2);
-      await assert.rejects(readFile(join(shared, 'no.txt')));
-      await assert.rejects(readFile(join(shared, 'ran.txt')));
+      assert.equal(no.asked.length, 1);
+      await assert.rejects(readFile(join(dir, 'ran.txt')));
     }
   });
 });
@@ -350,7 +321,6 @@ test("Claude Code's page fetches are decided by the app, with or without actions
     const local = createLocalActions({
       style: 'permission-prompt',
       actions,
-      folders: [],
       cwd: '/',
       env: {},
       ask,
@@ -371,19 +341,6 @@ test("Claude Code's page fetches are decided by the app, with or without actions
     assert.equal((await answer('Bash', { command: 'ls' })).behavior, actions ? 'allow' : 'deny');
     assert.equal(asked.length, actions ? 1 : 0);
   }
-});
-
-test('with actions on, Codex gets the two tools on the relay and keeps its own sandbox', () => {
-  const url = 'http://127.0.0.1:5000/mcp';
-  const on = codexArgs({ sessionId: null, mcp: { url, writes: true, actionsUrl: 'http://127.0.0.1:5000/local' } });
-  const off = codexArgs({ sessionId: null, mcp: { url, writes: true } });
-
-  assert.ok(on.includes('mcp_servers.flexkit_local.url="http://127.0.0.1:5000/local"'));
-  assert.ok(on.includes('mcp_servers.flexkit_local.bearer_token_env_var="FLEXKIT_RELAY_KEY"'));
-  assert.ok(on.includes('mcp_servers.flexkit_local.default_tools_approval_mode="approve"'));
-  assert.ok(on.includes('sandbox_mode="read-only"'));
-  assert.ok(!on.some((arg) => arg.includes('workspace-write') || arg.includes('dangerously')));
-  assert.ok(!off.some((arg) => arg.includes('flexkit_local')));
 });
 
 test('asking to change files and run commands is off until the person turns it on, per project', async () => {
