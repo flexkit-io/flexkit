@@ -52,11 +52,16 @@ export function claudeCodeArgs({
   resume,
   mcp = null,
   folders = [],
+  model = null,
+  effort = null,
 }: {
   sessionId: string;
   resume: boolean;
   mcp?: McpAccess | null;
   folders?: string[];
+  /** The person's pick, as Claude Code names it; null for its own default. */
+  model?: string | null;
+  effort?: string | null;
 }): string[] {
   const actionsUrl = mcp?.actionsUrl ?? null;
   const localUrl = mcp?.localUrl ?? actionsUrl;
@@ -119,6 +124,8 @@ export function claudeCodeArgs({
     ),
     ...(folders.length === 0 ? [] : ['--add-dir', ...folders]),
     ...(note === null ? [] : ['--append-system-prompt', note]),
+    ...(model ? ['--model', model] : []),
+    ...(model && effort ? ['--effort', effort] : []),
     ...(resume ? ['--resume', sessionId] : ['--session-id', sessionId]),
   ];
 }
@@ -416,7 +423,14 @@ export const claudeCodeDriver: AgentDriver = {
 
     return runTurnProcess({
       input,
-      args: claudeCodeArgs({ sessionId, resume: input.sessionId !== null, mcp: input.mcp, folders: input.folders }),
+      args: claudeCodeArgs({
+        sessionId,
+        resume: input.sessionId !== null,
+        mcp: input.mcp,
+        folders: input.folders,
+        model: input.model,
+        effort: input.effort,
+      }),
       translator: createClaudeCodeTranslator(sessionId, input.folders),
       name: 'Claude Code',
     });

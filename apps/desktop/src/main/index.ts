@@ -6,13 +6,16 @@ import { completeDesktopLogin, createFlexkitElectronHandler } from '@flexkit/stu
 import { APP_ORIGIN, APP_SCHEME, IPC, LOCAL_AGENTS_PROTOCOL, LOGIN_CALLBACK_HOST } from './constants';
 import { getLaunchUrl, setupDeepLinks } from './deep-link';
 import { LOCAL_AGENTS } from './local-agents/catalog.ts';
+import { createChatSync } from './local-agents/chat-sync.ts';
 import { createLocalAgentChats } from './local-agents/chats.ts';
 import { claudeCodeDriver } from './local-agents/claude-code.ts';
-import { codexDriver } from './local-agents/codex.ts';
+import { CLIENT_INFO, codexDriver } from './local-agents/codex.ts';
 import { defaultDetectDeps } from './local-agents/detect.ts';
 import { isLocalAgentsEnabled } from './local-agents/flag.ts';
 import { createLocalAgentFolders } from './local-agents/folders.ts';
 import { callToolWithApproval } from './local-agents/mcp-call.ts';
+import { agentEnv } from './local-agents/driver.ts';
+import { claudeModelsFromHelp, listClaudeModels, listCodexModels } from './local-agents/models.ts';
 import { createGrantExchange, createMcpRelay } from './local-agents/relay.ts';
 import { createLocalAgentHandler, matchLocalAgentPath, withLocalAgentRoutes } from './local-agents/routes.ts';
 import type { LocalAgentHandler } from './local-agents/routes.ts';
@@ -58,6 +61,19 @@ function createLocalAgents(): { handle: LocalAgentHandler; shutdown: () => void 
     deps: defaultDetectDeps(),
     // The program to run is picked in the system's own dialog, never named by the page.
     homeDir: (definition) => join(root, `${definition.id}-home`),
+    // Each program is asked for its own models: Claude Code in its help, Codex through its app server.
+    models: {
+      'claude-code': async ({ path, env, run }) => {
+        const clean = agentEnv(env, env.PATH ?? '');
+        const listed = await listClaudeModels({ path, env: clean, cwd: app.getPath('temp') });
+
+        // An older Claude Code does not say: its short names from its help are offered instead.
+        return listed.length > 0
+          ? listed
+          : claudeModelsFromHelp((await run(path, ['--help'], { env: clean, timeoutMs: 10_000 })).stdout);
+      },
+      codex: ({ path, env }) => listCodexModels({ path, env, clientInfo: CLIENT_INFO }),
+    },
     pickFile: async (agent) => {
       const window = getWindow();
       const options = {
@@ -101,8 +117,17 @@ function createLocalAgents(): { handle: LocalAgentHandler; shutdown: () => void 
       return canceled ? null : (filePaths[0] ?? null);
     },
   });
+  // A finished turn is saved with the person's other chats, unless they keep the project's chats here.
+  const sync = createChatSync({
+    dir: join(root, 'chat-sync'),
+    request: handleBff,
+    getSessionToken: async () => sessionStore.get(),
+    readTurn: (projectId, chatId, turnId) => chats.turn(projectId, chatId, turnId),
+    keepLocal: folders.keepLocal,
+  });
   const chats = createLocalAgentChats({
     dir: join(root, 'chats'),
+    onTurnSaved: (projectId, chatId, turnId) => void sync.enqueue(projectId, chatId, turnId),
     workspaceDir: (projectId) => join(root, 'workspaces', projectId),
     launch: agents.launch,
     drivers: { 'claude-code': claudeCodeDriver, codex: codexDriver },
@@ -112,9 +137,13 @@ function createLocalAgents(): { handle: LocalAgentHandler; shutdown: () => void 
     env: process.env,
   });
 
+  // Turns that could not be saved in an earlier run of the app are tried again, once it has started.
+  setTimeout(() => void sync.resume(), 10_000).unref();
+
   return {
     handle: createLocalAgentHandler({ protocol: LOCAL_AGENTS_PROTOCOL, agents, chats, folders }),
     shutdown: () => {
+      sync.shutdown();
       chats.shutdown();
       relay.shutdown();
     },

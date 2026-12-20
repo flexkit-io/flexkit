@@ -136,6 +136,8 @@ test('the folder routes add in the app and never take a folder to add from the p
 
         return Promise.resolve(enabled);
       },
+      keepLocal: () => Promise.resolve(false),
+      setKeepLocal: (_projectId, enabled) => Promise.resolve(enabled),
     },
   });
   const url = 'flexkit://app/api/flexkit/project1/local-agent/folders';
@@ -147,11 +149,11 @@ test('the folder routes add in the app and never take a folder to add from the p
 
   const shown = await handle(new Request(url), { projectId: 'project1', path: '/folders' });
 
-  assert.deepEqual(await shown.json(), { actions: false, folders: ['/Users/someone/data'] });
+  assert.deepEqual(await shown.json(), { actions: false, folders: ['/Users/someone/data'], keepLocal: false });
 
   const removed = await post({ action: 'remove', folder: '/Users/someone/data' });
 
-  assert.deepEqual(await removed.json(), { actions: false, folders: ['/Users/someone/data'] });
+  assert.deepEqual(await removed.json(), { actions: false, folders: ['/Users/someone/data'], keepLocal: false });
 
   // A path sent along with `add` is not looked at: the dialog decides.
   const refused = await post({ action: 'add', folder: '/etc' });
@@ -164,7 +166,12 @@ test('the folder routes add in the app and never take a folder to add from the p
 
   const turnedOn = await post({ action: 'set-actions', enabled: true });
 
-  assert.deepEqual(await turnedOn.json(), { actions: true, folders: ['/Users/someone/data'] });
+  assert.deepEqual(await turnedOn.json(), { actions: true, folders: ['/Users/someone/data'], keepLocal: false });
+  assert.equal((await post({ action: 'set-keep-local', enabled: 'yes' })).status, 400);
+  assert.equal(
+    ((await (await post({ action: 'set-keep-local', enabled: true })).json()) as { keepLocal: boolean }).keepLocal,
+    false
+  );
   assert.deepEqual(
     calls.filter((call) => !call.startsWith('list')),
     ['remove project1 /Users/someone/data', 'add project1', 'actions project1 true']

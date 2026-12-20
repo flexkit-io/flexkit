@@ -185,6 +185,7 @@ function FolderSection({ projectId }: { projectId: string }): JSX.Element {
   const [busy, setBusy] = useState(false);
   const folders = data?.folders ?? [];
   const switchId = useId();
+  const keepLocalId = useId();
 
   function handleChange(change: Parameters<typeof changeLocalAgentFolders>[1]): void {
     setBusy(true);
@@ -263,6 +264,27 @@ function FolderSection({ projectId }: { projectId: string }): JSX.Element {
             id={switchId}
             onCheckedChange={(enabled) => {
               handleChange({ action: 'set-actions', enabled });
+            }}
+          />
+        </div>
+      ) : null}
+      {data && data.keepLocal !== undefined ? (
+        <div className="fk:flex fk:items-center fk:gap-3 fk:rounded-md fk:border fk:px-4 fk:py-3 fk:corner-squircle">
+          <div className="fk:min-w-0 fk:flex-1 fk:space-y-0.5">
+            <label className="fk:text-sm fk:font-medium" htmlFor={keepLocalId}>
+              Keep local chats on this computer
+            </label>
+            <p className="fk:text-xs fk:text-muted-foreground">
+              A chat with a local agent is otherwise saved to Flexkit with your other chats in this project, so it is in
+              your history wherever you sign in. Turned on, new local chats stay in this app only.
+            </p>
+          </div>
+          <Switch
+            checked={data.keepLocal}
+            disabled={busy}
+            id={keepLocalId}
+            onCheckedChange={(enabled) => {
+              handleChange({ action: 'set-keep-local', enabled });
             }}
           />
         </div>

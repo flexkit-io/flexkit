@@ -90,9 +90,12 @@ function agentChange(change: () => Promise<LocalAgentStatus | null>): Promise<Re
  * The chat routes mirror the cloud chat API under `/agent/chats`, so the
  * Studio's chat page talks to either with the same code:
  *
- * - `POST /chats` with `{ message: { content }, modelId }`: a new chat and its first turn.
+ * - `GET /chats`: the project's chats on this computer, the latest first.
+ * - `POST /chats` with `{ message: { content }, modelId }`: a new chat and its first turn. The model id is
+ *   `local-agent/<agent>`, or `local-agent/<agent>/<model>:<effort>` for a model and effort the person picked.
  * - `GET /chats/<id>`: the chat and its messages (`?view=status` for the short form the page polls).
- * - `POST /chats/<id>/messages` (or `/follow-ups`) with `{ content }`: the next turn.
+ * - `POST /chats/<id>/messages` (or `/follow-ups`) with `{ content, modelId? }`: the next turn, with another
+ *   model or effort of the same agent when one is named.
  * - `GET /chats/<id>/stream?workflowRunId=&startIndex=`: the turn's stream.
  * - `POST /chats/<id>/stop`: stops the running turn.
  * - `POST /chats/<id>/approvals/<approvalId>` with `{ decision: 'approve' | 'decline' }`: the person's answer to a
@@ -133,8 +136,12 @@ async function handleChats(
   }
 
   if (id === undefined) {
+    if (method === 'GET') {
+      return json({ chats: await chats.list(projectId) });
+    }
+
     if (method !== 'POST') {
-      return methodNotAllowed('POST');
+      return methodNotAllowed('GET, POST');
     }
 
     const body = await readBody(request);
@@ -203,7 +210,7 @@ async function handleChats(
   return (
     unsupported(body) ??
     answer(
-      () => chats.send(projectId, id, { content: body?.content }),
+      () => chats.send(projectId, id, { content: body?.content, modelId: body?.modelId }),
       (turn) => (action === 'follow-ups' ? { turn } : turn)
     )
   );
@@ -220,7 +227,8 @@ async function handleChats(
  *   change files and run commands (`actions`).
  * - `POST /folders` with `{ action: 'add' }`: pick one more in a system dialog. With
  *   `{ action: 'remove', folder }`: stop sharing one. With `{ action: 'set-actions', enabled }`: turn the asking
- *   on or off. A folder is never added by a path from the page.
+ *   on or off. With `{ action: 'set-keep-local', enabled }`: keep the project's local chats on this computer
+ *   instead of saving them to Flexkit (`keepLocal`). A folder is never added by a path from the page.
  * - `/chats…`: chats with an agent, see `handleChats`.
  *
  * The routes sit under a project like the rest of the API, but agents and
@@ -245,9 +253,10 @@ export function createLocalAgentHandler({
     }
 
     if (route.path === '/folders') {
-      const access = async (): Promise<{ actions: boolean; folders: string[] }> => ({
+      const access = async (): Promise<{ actions: boolean; folders: string[]; keepLocal: boolean }> => ({
         actions: await folders.actions(route.projectId),
         folders: await folders.list(route.projectId),
+        keepLocal: await folders.keepLocal(route.projectId),
       });
 
       if (request.method === 'GET') {
@@ -283,10 +292,16 @@ export function createLocalAgentHandler({
         return json(await access());
       }
 
+      if (body?.action === 'set-keep-local' && typeof body.enabled === 'boolean') {
+        await folders.setKeepLocal(route.projectId, body.enabled);
+
+        return json(await access());
+      }
+
       return json(
         {
           error:
-            'Expected { "action": "add" }, { "action": "remove", "folder" } or { "action": "set-actions", "enabled" }',
+            'Expected { "action": "add" }, { "action": "remove", "folder" }, { "action": "set-actions", "enabled" } or { "action": "set-keep-local", "enabled" }',
         },
         400
       );

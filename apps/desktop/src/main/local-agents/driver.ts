@@ -127,6 +127,13 @@ export interface TurnInput {
   /** The session to continue; null for the conversation's first turn. */
   sessionId: string | null;
   prompt: string;
+  /**
+   * The model and reasoning effort the person picked for this turn, as the
+   * program names them; null for the program's own default. Both are checked
+   * to be plain names before they get here (see `models.ts`).
+   */
+  model?: string | null;
+  effort?: string | null;
   /** The folders the person lets the agent read; empty for none. The agent cannot change them. */
   folders: string[];
   /** The relay through which the agent reaches Flexkit's tools; null to run without them. */

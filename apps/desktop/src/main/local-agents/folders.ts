@@ -23,6 +23,13 @@ export interface LocalAgentFolders {
   /** Whether agents may ask to change files and run commands in the project. Off until the person turns it on. */
   actions: (projectId: string) => Promise<boolean>;
   setActions: (projectId: string, enabled: boolean) => Promise<boolean>;
+  /**
+   * Whether the project's local chats stay on this computer. Off until the
+   * person turns it on: a local chat is otherwise saved with their other
+   * chats on Flexkit.
+   */
+  keepLocal: (projectId: string) => Promise<boolean>;
+  setKeepLocal: (projectId: string, enabled: boolean) => Promise<boolean>;
 }
 
 /** True when `inner` is `outer` or inside it. */
@@ -44,11 +51,31 @@ interface Stored {
   folders: { [projectId: string]: string[] };
   /** The projects where agents may ask to change files and run commands. */
   actions: { [projectId: string]: true };
+  /** The projects whose local chats are kept on this computer only. */
+  keepLocal: { [projectId: string]: true };
+}
+
+/** The projects a stored on/off map has turned on. */
+function turnedOn(stored: unknown, key: string): { [projectId: string]: true } {
+  const on: { [projectId: string]: true } = {};
+  const entries: unknown =
+    typeof stored === 'object' && stored !== null ? (stored as { [name: string]: unknown })[key] : null;
+
+  if (typeof entries === 'object' && entries !== null) {
+    for (const [projectId, value] of Object.entries(entries)) {
+      if (value === true) {
+        on[projectId] = true;
+      }
+    }
+  }
+
+  return on;
 }
 
 function parse(text: string): Stored {
   const folders: Stored['folders'] = {};
-  const actions: Stored['actions'] = {};
+  let actions: Stored['actions'] = {};
+  let keepLocal: Stored['keepLocal'] = {};
 
   try {
     const stored: unknown = JSON.parse(text);
@@ -68,21 +95,13 @@ function parse(text: string): Stored {
       }
     }
 
-    const enabled: unknown =
-      typeof stored === 'object' && stored !== null && 'actions' in stored ? stored.actions : null;
-
-    if (typeof enabled === 'object' && enabled !== null) {
-      for (const [projectId, value] of Object.entries(enabled)) {
-        if (value === true) {
-          actions[projectId] = true;
-        }
-      }
-    }
+    actions = turnedOn(stored, 'actions');
+    keepLocal = turnedOn(stored, 'keepLocal');
   } catch {
     // An unreadable file is the same as no choices.
   }
 
-  return { folders, actions };
+  return { folders, actions, keepLocal };
 }
 
 export function createLocalAgentFolders({
@@ -104,7 +123,7 @@ export function createLocalAgentFolders({
     try {
       return parse(await readFile(file, 'utf8'));
     } catch {
-      return { folders: {}, actions: {} };
+      return { folders: {}, actions: {}, keepLocal: {} };
     }
   }
 
@@ -200,6 +219,18 @@ export function createLocalAgentFolders({
           actions[projectId] = true;
         } else {
           delete actions[projectId];
+        }
+      });
+
+      return enabled;
+    },
+    keepLocal: async (projectId) => (await read()).keepLocal[projectId] === true,
+    setKeepLocal: async (projectId, enabled) => {
+      await write(({ keepLocal }) => {
+        if (enabled) {
+          keepLocal[projectId] = true;
+        } else {
+          delete keepLocal[projectId];
         }
       });
 

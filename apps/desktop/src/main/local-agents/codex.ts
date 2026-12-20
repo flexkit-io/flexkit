@@ -57,7 +57,7 @@ const DISABLED_FEATURES = [
 const READ_PROFILE = 'flexkit_read';
 
 /** How the app names itself to Codex, which passes it on to its provider in the user agent. */
-const CLIENT_INFO = { name: 'flexkit_studio', title: 'Flexkit Studio', version: '1' };
+export const CLIENT_INFO = { name: 'flexkit_studio', title: 'Flexkit Studio', version: '1' };
 
 /**
  * The arguments the app server starts with. The conversation and the prompt
@@ -540,7 +540,7 @@ export function createCodexSession({
   write,
   onEnd,
 }: {
-  input: Pick<TurnInput, 'cwd' | 'sessionId' | 'prompt' | 'folders' | 'approve' | 'onChunk'>;
+  input: Pick<TurnInput, 'cwd' | 'sessionId' | 'prompt' | 'folders' | 'approve' | 'onChunk' | 'model' | 'effort'>;
   write: (message: { [key: string]: unknown }) => void;
   onEnd: () => void;
 }): CodexSession {
@@ -636,7 +636,13 @@ export function createCodexSession({
         ]);
       }
 
-      request('turn', 'turn/start', { threadId, input: [{ type: 'text', text: input.prompt }] });
+      request('turn', 'turn/start', {
+        threadId,
+        input: [{ type: 'text', text: input.prompt }],
+        // The person's pick for this turn; without one Codex keeps its own default.
+        ...(input.model ? { model: input.model } : {}),
+        ...(input.model && input.effort ? { effort: input.effort } : {}),
+      });
     } else if (kind === 'turn') {
       const id = isRecord(response.turn) ? response.turn.id : null;
 

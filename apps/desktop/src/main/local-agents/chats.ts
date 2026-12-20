@@ -9,19 +9,20 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { agentEnv, APPROVAL_WAIT_SECONDS, RELAY_KEY_ENV } from './driver.ts';
 import type { AgentDriver, ChatChunk, RunningTurn } from './driver.ts';
+import type { LocalTurnBody } from './chat-sync.ts';
 import { createLocalActions } from './local-actions.ts';
+import { LOCAL_MODEL_PREFIX, parseLocalModelId } from './models.ts';
 import type { ApprovalAnswer, ApprovalRequest, McpRelay } from './relay.ts';
 import { splitRichOutput } from './rich-output.ts';
 import type { SpecPart } from './rich-output.ts';
 import { LocalAgentRefusal } from './service.ts';
 import type { LocalAgentLaunch } from './service.ts';
 
-/** A local chat's model id: this prefix and the agent's id. It has no colon, which the Studio reads as an effort. */
-export const LOCAL_MODEL_PREFIX = 'local-agent/';
+export { LOCAL_MODEL_PREFIX };
 
 const CHAT_ID = /^local-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const PROMPT_LIMIT = 200_000;
@@ -64,6 +65,8 @@ export interface ChatMessage {
   error: string | null;
   id: string;
   kind: null;
+  /** The agent, model and effort that wrote a reply, as the chat's model id was then. Absent on older chats. */
+  modelId?: string | null;
   parts: ChatPart[] | null;
   role: 'user' | 'assistant';
   status: 'streaming' | 'complete' | 'failed';
@@ -139,7 +142,11 @@ export interface LocalAgentChats {
   /** Starts a chat with its first message. */
   start: (projectId: string, input: { content: unknown; modelId: unknown }) => Promise<{ chat: Chat; turn: ChatTurn }>;
   /** Null for a chat that does not exist. Refuses while a reply is still being written. */
-  send: (projectId: string, chatId: string, input: { content: unknown }) => Promise<ChatTurn | null>;
+  send: (projectId: string, chatId: string, input: { content: unknown; modelId?: unknown }) => Promise<ChatTurn | null>;
+  /** The project's chats on this computer, the latest first. */
+  list: (projectId: string) => Promise<Chat[]>;
+  /** A finished turn as it is saved to Flexkit; null when it is gone or still being written. */
+  turn: (projectId: string, chatId: string, turnId: string) => Promise<LocalTurnBody | null>;
   detail: (projectId: string, chatId: string) => Promise<ChatDetail | null>;
   status: (projectId: string, chatId: string) => Promise<ChatStatus | null>;
   /** The turn's stream from `startIndex` on; null when the app no longer has it. */
@@ -246,8 +253,11 @@ export function createLocalAgentChats({
   folders,
   actions,
   env,
+  onTurnSaved,
   now = () => new Date(),
 }: {
+  /** Told once a turn has ended and is saved here, so it can be saved to Flexkit too. */
+  onTurnSaved?: (projectId: string, chatId: string, turnId: string) => void;
   /** Where chats are kept: one file per chat, in a folder per project. */
   dir: string;
   /** The folder an agent runs in for a project. It starts empty; the agent has no access to it yet. */
@@ -342,6 +352,7 @@ export function createLocalAgentChats({
 
     const cwd = workspaceDir(projectId);
     const at = now().toISOString();
+    const choice = parseLocalModelId(stored.chat.modelId);
     const run: Run = {
       id: `local-${randomUUID()}`,
       frames: [],
@@ -364,10 +375,12 @@ export function createLocalAgentChats({
       workflowRunId: null,
     };
     const assistantMessage: ChatMessage = {
-      createdAt: at,
+      // A moment after the message it answers, so the two never share a time where chats are read in time order.
+      createdAt: new Date(Date.parse(at) + 1).toISOString(),
       error: null,
       id: randomUUID(),
       kind: null,
+      modelId: stored.chat.modelId,
       parts: null,
       role: 'assistant',
       status: 'streaming',
@@ -482,6 +495,8 @@ export function createLocalAgentChats({
       },
       sessionId: stored.sessionId,
       prompt: content,
+      model: choice?.model ?? null,
+      effort: choice?.effort ?? null,
       mcp: mcp
         ? { url: mcp.url, writes: true, localUrl: mcp.localUrl, actionsUrl: acting ? mcp.localUrl : null }
         : null,
@@ -572,6 +587,8 @@ export function createLocalAgentChats({
         run.finished = true;
         push({ type: 'finish', messageMetadata: { flexkitTerminal: true } });
       }
+
+      onTurnSaved?.(projectId, stored.chat.id, assistantMessage.id);
     });
     void run.saved.catch(() => undefined);
 
@@ -599,11 +616,13 @@ export function createLocalAgentChats({
     start: async (projectId, input) => {
       const content = readContent(input);
 
-      if (typeof input.modelId !== 'string' || !input.modelId.startsWith(LOCAL_MODEL_PREFIX)) {
+      const choice = parseLocalModelId(input.modelId);
+
+      if (!choice || typeof input.modelId !== 'string') {
         throw new LocalAgentRefusal('Choose a local agent for this chat.');
       }
 
-      const agentId = input.modelId.slice(LOCAL_MODEL_PREFIX.length);
+      const { agentId } = choice;
       const at = now().toISOString();
       const stored: StoredChat = {
         version: 1,
@@ -629,8 +648,51 @@ export function createLocalAgentChats({
       return exclusively(chatId, async () => {
         const stored = await load(projectId, chatId);
 
-        return stored ? runTurn(projectId, stored, content) : null;
+        if (!stored) {
+          return null;
+        }
+
+        // The person can pick another model or effort of the same agent between messages. The agent itself
+        // stays: its program holds the conversation.
+        if (typeof input.modelId === 'string' && parseLocalModelId(input.modelId)?.agentId === stored.agentId) {
+          stored.chat.modelId = input.modelId;
+        }
+
+        return runTurn(projectId, stored, content);
       });
+    },
+    list: async (projectId) => {
+      const names = await readdir(join(dir, projectId)).catch(() => [] as string[]);
+      const chats = await Promise.all(
+        names
+          .filter((name) => name.endsWith('.json') && CHAT_ID.test(name.slice(0, -'.json'.length)))
+          .map(async (name) => (await load(projectId, name.slice(0, -'.json'.length)))?.chat ?? null)
+      );
+
+      return chats
+        .filter((chat): chat is Chat => chat !== null)
+        .sort((a, b) => (b.lastMessageAt ?? b.createdAt).localeCompare(a.lastMessageAt ?? a.createdAt));
+    },
+    turn: async (projectId, chatId, turnId) => {
+      const stored = await load(projectId, chatId);
+      const index = stored?.messages.findIndex((message) => message.id === turnId && message.role === 'assistant');
+      const reply = stored && index !== undefined && index > 0 ? stored.messages[index] : undefined;
+      const asked = stored && index !== undefined && index > 0 ? stored.messages[index - 1] : undefined;
+
+      if (!stored || !reply || asked?.role !== 'user' || reply.status === 'streaming') {
+        return null;
+      }
+
+      return {
+        modelId: reply.modelId ?? stored.chat.modelId,
+        userMessage: { id: asked.id, content: asked.textContent, createdAt: asked.createdAt },
+        assistantMessage: {
+          parts: reply.parts ?? [],
+          status: reply.status,
+          ...(reply.error ? { error: reply.error } : {}),
+          createdAt: reply.createdAt,
+        },
+      };
     },
     detail: async (projectId, chatId) => {
       const stored = await load(projectId, chatId);

@@ -24,6 +24,20 @@ export interface LocalAgent {
   /** Why signing in here is apart from the person's own sign-in, when it is. Absent in older desktop apps. */
   signInNote?: string;
   installUrl: string;
+  /**
+   * The models the person can pick for a chat besides the program's own
+   * default, as the program itself lists them. Absent in older desktop apps.
+   */
+  models?: LocalAgentModel[];
+}
+
+/** One model of a local agent, named as its program names it. */
+export interface LocalAgentModel {
+  id: string;
+  name: string;
+  /** Reasoning efforts it takes, lowest first; empty when it has no such setting. */
+  efforts: string[];
+  defaultEffort: string | null;
 }
 
 export interface LocalAgentsResponse {
@@ -48,22 +62,62 @@ export function isLocalModelId(modelId: string | null | undefined): boolean {
 }
 
 /** Where the chat API for this chat is: the desktop app for a local chat, the platform otherwise. */
+/** The agent's part of a local model id: `local-agent/codex` of `local-agent/codex/gpt-6.3-astra:high`. */
+export function localAgentOfModelId(modelId: string): string {
+  return modelId.split(/[/:]/).slice(0, 2).join('/');
+}
+
+/** The picker entries of one agent: its own default and its models. */
+export function isModelOfLocalAgent(model: AutomationModel, agentModelId: string): boolean {
+  return localAgentOfModelId(model.id) === agentModelId;
+}
+
 export function agentChatsBasePath(projectId: string, local: boolean): string {
   return `/api/flexkit/${projectId}/${local ? 'local-agent' : 'agent'}/chats`;
 }
 
-/** The agents the person turned on, as entries of the chat's model picker. */
+/**
+ * The agents the person turned on, as entries of the chat's model picker:
+ * each agent with its program's own default, then each of its models, whose
+ * effort is picked like a cloud model's. A chosen model's id is
+ * `local-agent/<agent>/<model>:<effort>`.
+ */
 export function getLocalAgentModels(agents: LocalAgent[] | undefined): AutomationModel[] {
   return (agents ?? [])
     .filter((agent) => agent.enabled && agent.installed && agent.chat === true)
-    .map((agent) => ({
-      deprecated: false,
-      effort: null,
-      efforts: [],
-      id: `${LOCAL_MODEL_PREFIX}${agent.id}`,
-      kind: 'model',
-      name: `${agent.name} (this computer)`,
-    }));
+    .flatMap((agent) => {
+      const base = `${LOCAL_MODEL_PREFIX}${agent.id}`;
+      const own: AutomationModel = {
+        deprecated: false,
+        effort: null,
+        efforts: [],
+        group: agent.name,
+        id: base,
+        kind: 'model',
+        name: `${agent.name} (this computer)`,
+        shortName: `${agent.name}'s default`,
+      };
+
+      return [
+        own,
+        ...(agent.models ?? []).map((model): AutomationModel => {
+          const gatewayModelId = `${base}/${model.id}`;
+
+          return {
+            defaultEffort: model.defaultEffort,
+            deprecated: false,
+            effort: null,
+            efforts: model.efforts,
+            gatewayModelId,
+            group: own.group,
+            id: model.defaultEffort ? `${gatewayModelId}:${model.defaultEffort}` : gatewayModelId,
+            kind: 'model',
+            name: `${agent.name} · ${model.name}`,
+            shortName: model.name,
+          };
+        }),
+      ];
+    });
 }
 
 export function localAgentPaths(projectId: string): {
@@ -169,16 +223,25 @@ export interface LocalAgentFoldersResponse {
   folders: string[];
   /** Agents may ask to change files and run commands. Absent from apps that predate it. */
   actions?: boolean;
+  /**
+   * The project's local chats stay on this computer instead of being saved
+   * with the person's other chats. Absent from apps that predate it.
+   */
+  keepLocal?: boolean;
 }
 
 /**
  * `add` opens the system's folder dialog in the desktop app; `remove` stops
  * sharing one folder; `set-actions` turns asking to change files and run
- * commands on or off. The answer is the project's settings afterwards.
+ * commands on or off; `set-keep-local` keeps the project's local chats on
+ * this computer. The answer is the project's settings afterwards.
  */
 export async function changeLocalAgentFolders(
   projectId: string,
-  change: { action: 'add' } | { action: 'remove'; folder: string } | { action: 'set-actions'; enabled: boolean }
+  change:
+    | { action: 'add' }
+    | { action: 'remove'; folder: string }
+    | { action: 'set-actions' | 'set-keep-local'; enabled: boolean }
 ): Promise<LocalAgentFoldersResponse> {
   const response = await fetch(localAgentPaths(projectId).folders(), {
     body: JSON.stringify(change),

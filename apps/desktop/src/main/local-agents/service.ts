@@ -3,10 +3,20 @@ import { delimiter } from 'node:path';
 import { detectAgent, readShellPath, searchDirs } from './detect.ts';
 import type { DetectDeps, LocalAgentDetection } from './detect.ts';
 import type { LocalAgentDefinition } from './catalog.ts';
+import type { LocalAgentModel } from './models.ts';
 import type { LocalAgentSettingsStore } from './settings.ts';
 
 /** How long a detection is reused: the settings page refetches often, and each detection starts two programs per agent. */
 const DETECTION_TTL_MS = 5_000;
+/** How long an agent's model list is reused: asking for it starts the program. */
+const MODELS_TTL_MS = 10 * 60 * 1000;
+
+/** Asks one agent's program which models it offers. Never rejects; empty when it cannot say. */
+export type LocalAgentModelLister = (target: {
+  path: string;
+  env: NodeJS.ProcessEnv;
+  run: DetectDeps['run'];
+}) => Promise<LocalAgentModel[]>;
 
 /** One agent as the Studio shows it. Mirrored in the Studio's `apps/ai/local-agents/api.ts`. */
 export interface LocalAgentStatus {
@@ -27,6 +37,12 @@ export interface LocalAgentStatus {
   installUrl: string;
   /** The app can run chats with it. */
   chat: boolean;
+  /**
+   * The models the person can pick for a chat, besides the program's own
+   * default. Asked of the program itself once it is turned on and signed in;
+   * empty until then, or when it cannot say.
+   */
+  models: LocalAgentModel[];
 }
 
 /** A request the app understood and will not carry out; the message is shown to the person. */
@@ -68,8 +84,11 @@ export function createLocalAgentService({
   deps,
   pickFile,
   homeDir,
+  models: listers = {},
   now = Date.now,
 }: {
+  /** How each agent's models are listed, by agent id. An agent without one offers its default only. */
+  models?: { [agentId: string]: LocalAgentModelLister | undefined };
   /**
    * The folder an agent with a home of its own keeps its sign-in in. Without
    * it such an agent uses the person's own home, as in their terminal.
@@ -83,6 +102,7 @@ export function createLocalAgentService({
   now?: () => number;
 }): LocalAgentService {
   const detections = new Map<string, { at: number; path: string | undefined; detection: LocalAgentDetection }>();
+  const modelLists = new Map<string, { at: number; key: string; models: Promise<LocalAgentModel[]> }>();
   let dirs: Promise<string[]> | null = null;
 
   /** The shell's PATH is read once per run of the app: starting a login shell is slow. */
@@ -120,14 +140,43 @@ export function createLocalAgentService({
     return detection;
   }
 
+  /** The models of a program that is on and signed in. Reused until the program or its version changes. */
+  async function modelsOf(
+    definition: LocalAgentDefinition,
+    detection: LocalAgentDetection,
+    fresh: boolean
+  ): Promise<LocalAgentModel[]> {
+    const lister = listers[definition.id];
+
+    if (!lister || !detection.path || !detection.signedIn) {
+      return [];
+    }
+
+    const key = `${detection.path}\n${detection.version ?? ''}`;
+    const cached = modelLists.get(definition.id);
+
+    if (cached?.key === key && !fresh && now() - cached.at < MODELS_TTL_MS) {
+      return cached.models;
+    }
+
+    const { path } = detection;
+    const env = { ...deps.env, ...ownEnv(definition), PATH: (await getDirs()).join(delimiter) };
+    const listed = lister({ path, env, run: deps.run }).catch(() => []);
+
+    modelLists.set(definition.id, { at: now(), key, models: listed });
+
+    return listed;
+  }
+
   async function status(definition: LocalAgentDefinition, fresh: boolean): Promise<LocalAgentStatus> {
     const setting = (await settings.read()).agents[definition.id];
     const detection = await detect(definition, setting?.path, fresh);
+    const enabled = setting?.enabled === true;
 
     return {
       id: definition.id,
       name: definition.name,
-      enabled: setting?.enabled === true,
+      enabled,
       installed: detection.installed,
       version: detection.version,
       signedIn: detection.signedIn,
@@ -144,6 +193,8 @@ export function createLocalAgentService({
         : {}),
       installUrl: definition.installUrl,
       chat: definition.chat,
+      // Only a program the person turned on is started to ask.
+      models: enabled && definition.chat ? await modelsOf(definition, detection, fresh) : [],
     };
   }
 

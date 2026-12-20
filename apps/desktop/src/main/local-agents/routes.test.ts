@@ -14,6 +14,8 @@ const NO_FOLDERS: LocalAgentFolders = {
   remove: () => Promise.resolve([]),
   actions: () => Promise.resolve(false),
   setActions: (_projectId, enabled) => Promise.resolve(enabled),
+  keepLocal: () => Promise.resolve(false),
+  setKeepLocal: (_projectId, enabled) => Promise.resolve(enabled),
 };
 const BASE = `${ORIGIN}/api/flexkit/abcdefghij/local-agent`;
 
@@ -29,6 +31,7 @@ const CLAUDE: LocalAgentStatus = {
   signInCommand: 'claude auth login',
   installUrl: 'https://claude.com/claude-code',
   chat: true,
+  models: [],
 };
 
 /** A service that records what it was asked and knows one agent. */
@@ -89,6 +92,8 @@ function fakeChats(calls: string[] = []): LocalAgentChats {
           } as never)
         : Promise.reject(new LocalAgentRefusal('Approve or decline the change.'));
     },
+    list: () => Promise.resolve([{ id: 'local-1' } as never]),
+    turn: () => Promise.resolve(null),
     detail: (_projectId, chatId) => reply(chatId, { messages: [] } as never),
     status: (_projectId, chatId) => reply(chatId, { latestMessage: null } as never),
     stream: (chatId, runId, startIndex) => {
@@ -273,7 +278,8 @@ test('chat routes mirror the cloud chat API', async () => {
 
   assert.equal(refused.status, 409);
   assert.deepEqual(await refused.json(), { error: 'Turn on Claude Code in Local agents first.' });
-  assert.equal((await send(handle, '/chats', 'GET')).status, 405);
+  assert.deepEqual(await (await send(handle, '/chats', 'GET')).json(), { chats: [{ id: 'local-1' }] });
+  assert.equal((await send(handle, '/chats', 'PUT', {})).status, 405);
   assert.equal(
     (
       await send(handle, '/chats', 'POST', {
