@@ -94,10 +94,13 @@ import {
 import { mergeChatDetail, sortChatMessages } from './chat-history';
 import { useConfig } from '../../../core/config/config-context';
 import { cn } from '../../../ui/lib/utils';
+import { ModelPicker } from '../model-picker';
 import {
   getLocalAgentModels,
   hasLocalAgents,
   isLocalChatId,
+  isModelOfLocalAgent,
+  localAgentOfModelId,
   localAgentPaths,
   type LocalAgentsResponse,
 } from '../local-agents/api';
@@ -845,18 +848,12 @@ function ChatComposer({
             />
           ) : null}
           {selectableModels.length > 0 ? (
-            <PromptInputSelect value={modelKey ?? undefined} onValueChange={onModelChange}>
-              <PromptInputSelectTrigger aria-label="Model" className="fk:min-w-44">
-                <PromptInputSelectValue placeholder="Model" />
-              </PromptInputSelectTrigger>
-              <PromptInputSelectContent>
-                {selectableModels.map((model) => (
-                  <PromptInputSelectItem key={getModelKey(model)} value={getModelKey(model)}>
-                    {model.name}
-                  </PromptInputSelectItem>
-                ))}
-              </PromptInputSelectContent>
-            </PromptInputSelect>
+            <ModelPicker
+              className="fk:font-medium fk:text-muted-foreground fk:transition-colors fk:hover:bg-accent fk:hover:text-foreground fk:aria-expanded:bg-accent fk:aria-expanded:text-foreground"
+              models={selectableModels}
+              value={modelKey}
+              onValueChange={onModelChange}
+            />
           ) : null}
           {effortOptions.length > 1 && effectiveEffort ? (
             <PromptInputSelect value={effectiveEffort} onValueChange={onEffortChange}>
@@ -1357,8 +1354,9 @@ export function AgentChatPage(): JSX.Element {
     projectId && hasLocalAgents() ? localAgentPaths(projectId).agents() : null,
     fetcher
   );
-  // A chat stays where it began: a local chat offers the local agents, a
-  // platform chat the platform's models, and a new chat both.
+  const localChatModelId = chatId && isLocalChatId(chatId) ? (chatDetail?.chat.modelId ?? null) : null;
+  // A chat stays where it began: a local chat offers its own agent's models,
+  // a platform chat the platform's models, and a new chat both.
   const models = useMemo(() => {
     const cloud = toolsData?.tools.models ?? [];
     const local = getLocalAgentModels(localAgentsData?.agents);
@@ -1367,8 +1365,15 @@ export function AgentChatPage(): JSX.Element {
       return [...cloud, ...local];
     }
 
-    return isLocalChatId(chatId) ? local : cloud;
-  }, [chatId, localAgentsData, toolsData]);
+    if (!isLocalChatId(chatId)) {
+      return cloud;
+    }
+
+    // The agent's program holds the conversation, so its model and effort can change but not the agent.
+    const agent = localChatModelId ? localAgentOfModelId(localChatModelId) : null;
+
+    return agent ? local.filter((model) => isModelOfLocalAgent(model, agent)) : local;
+  }, [chatId, localAgentsData, localChatModelId, toolsData]);
   const [selectedModelKey, setSelectedModelKey] = useState<string | null>(null);
   // Create Image stays on for the chat it was turned on in until the user turns it off.
   const [imageMode, setImageMode] = useState<AgentImageRequest | null>(null);
