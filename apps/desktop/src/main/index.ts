@@ -48,7 +48,7 @@ if (__FLEXKIT_DOMAIN__ === 'flexkit.test') {
 
 const sessionStore = createSessionStore();
 const handleBff = createFlexkitElectronHandler({ sessionStore });
-// Unreleased: without `FLEXKIT_LOCAL_AGENTS=1` the BFF is the whole API, as before.
+// Where local agents are off, the BFF is the whole API.
 const localAgents = isLocalAgentsEnabled();
 /** Local agents: their settings and their chats. Built only when the feature is on. */
 function createLocalAgents(): { handle: LocalAgentHandler; shutdown: () => void } {

@@ -134,12 +134,14 @@ function send(
   );
 }
 
-test('the flag is on only for FLEXKIT_LOCAL_AGENTS=1', () => {
-  assert.equal(isLocalAgentsEnabled({ FLEXKIT_LOCAL_AGENTS: '1' }), true);
-  assert.equal(isLocalAgentsEnabled({}), false);
-  assert.equal(isLocalAgentsEnabled({ FLEXKIT_LOCAL_AGENTS: '' }), false);
-  assert.equal(isLocalAgentsEnabled({ FLEXKIT_LOCAL_AGENTS: 'true' }), false);
-  assert.equal(isLocalAgentsEnabled({ FLEXKIT_LOCAL_AGENTS: '0' }), false);
+test('local agents are offered on macOS, and elsewhere only when asked for', () => {
+  assert.equal(isLocalAgentsEnabled({}, 'darwin'), true);
+  assert.equal(isLocalAgentsEnabled({ FLEXKIT_LOCAL_AGENTS: '' }, 'darwin'), true);
+  assert.equal(isLocalAgentsEnabled({ FLEXKIT_LOCAL_AGENTS: '0' }, 'darwin'), false);
+  assert.equal(isLocalAgentsEnabled({}, 'win32'), false);
+  assert.equal(isLocalAgentsEnabled({}, 'linux'), false);
+  assert.equal(isLocalAgentsEnabled({ FLEXKIT_LOCAL_AGENTS: 'true' }, 'win32'), false);
+  assert.equal(isLocalAgentsEnabled({ FLEXKIT_LOCAL_AGENTS: '1' }, 'win32'), true);
 });
 
 test('local agent paths are matched under a project', () => {
