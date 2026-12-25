@@ -1,5 +1,12 @@
 # @flexkit/studio
 
+## 0.3.9
+
+### Patch Changes
+
+- af7dea4: Sign in to Claude Code or Codex from AI > Local agents in the Flexkit Studio app for macOS. Click "Sign in" and finish in your browser; the page updates when you are done. You no longer need to copy a command into a terminal, though it is still there under "Having trouble?".
+- af7dea4: AI > Local agents in the Flexkit Studio app for macOS now shows when a newer version of Claude Code or Codex is available, with an "Update" button that runs the program's own update. Nothing updates until you click it.
+
 ## 0.3.8
 
 ### Patch Changes
