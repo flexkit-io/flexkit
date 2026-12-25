@@ -21,8 +21,23 @@ export interface LocalAgent {
   /** The person picked the program's location themselves. */
   customPath: boolean;
   signInCommand: string;
+  /**
+   * The program's sign-in is open in the person's browser. Absent in older
+   * desktop apps, which cannot start one: the person runs `signInCommand`.
+   */
+  signingIn?: boolean;
+  /** The last sign-in started from the app ended without the person being signed in. */
+  signInFailed?: boolean;
   /** Why signing in here is apart from the person's own sign-in, when it is. Absent in older desktop apps. */
   signInNote?: string;
+  /** A later version than the installed one, when there is one. */
+  newVersion?: string;
+  /** The program's own update is running. Absent in older desktop apps, which cannot start one. */
+  updating?: boolean;
+  /** The last update started from the app did not bring the new version. */
+  updateFailed?: boolean;
+  /** The update as a command, for the person to run in a terminal. */
+  updateCommand?: string;
   installUrl: string;
   /**
    * The models the person can pick for a chat besides the program's own
@@ -123,6 +138,10 @@ export function getLocalAgentModels(agents: LocalAgent[] | undefined): Automatio
 export function localAgentPaths(projectId: string): {
   agent: (_id: string) => string;
   agentPath: (_id: string) => string;
+  /** Absent from desktop apps that cannot start a sign-in. */
+  agentSignIn: (_id: string) => string;
+  /** Absent from desktop apps that cannot start an update. */
+  agentUpdate: (_id: string) => string;
   agents: (_fresh?: boolean) => string;
   /** The project's chats on this computer. Absent from desktop apps that predate the list. */
   chats: () => string;
@@ -135,6 +154,8 @@ export function localAgentPaths(projectId: string): {
     folders: () => `${base}/folders`,
     agent: (id) => `${base}/agents/${encodeURIComponent(id)}`,
     agentPath: (id) => `${base}/agents/${encodeURIComponent(id)}/path`,
+    agentSignIn: (id) => `${base}/agents/${encodeURIComponent(id)}/sign-in`,
+    agentUpdate: (id) => `${base}/agents/${encodeURIComponent(id)}/update`,
     agents: (fresh = false) => `${base}/agents${fresh ? '?fresh=1' : ''}`,
   };
 }
@@ -219,6 +240,16 @@ export async function decideLocalApproval(
 /** `choose` opens the system's file dialog in the desktop app; `reset` goes back to finding the program. */
 export function changeLocalAgentPath(projectId: string, id: string, action: 'choose' | 'reset'): Promise<LocalAgent> {
   return change(localAgentPaths(projectId).agentPath(id), 'POST', { action });
+}
+
+/** `start` opens the program's own sign-in in the person's browser and does not wait for them; `cancel` stops it. */
+export function changeLocalAgentSignIn(projectId: string, id: string, action: 'start' | 'cancel'): Promise<LocalAgent> {
+  return change(localAgentPaths(projectId).agentSignIn(id), 'POST', { action });
+}
+
+/** Runs the program's own update; the agent's `updating` and `version` say how it goes. */
+export function updateLocalAgent(projectId: string, id: string): Promise<LocalAgent> {
+  return change(localAgentPaths(projectId).agentUpdate(id), 'POST', {});
 }
 
 /** The folders on this computer that local agents may read in a project. */

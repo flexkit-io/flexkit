@@ -1,5 +1,5 @@
 import type { JSX } from 'react';
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { MoreHorizontalIcon, RefreshCwIcon } from 'lucide-react';
 import useSWR from 'swr';
 import { useConfig } from '../../../core/config/config-context';
@@ -23,9 +23,11 @@ import { fetcher } from '../api';
 import {
   changeLocalAgentFolders,
   changeLocalAgentPath,
+  changeLocalAgentSignIn,
   hasLocalAgents,
   localAgentPaths,
   setLocalAgentEnabled,
+  updateLocalAgent,
   type LocalAgent,
   type LocalAgentFoldersResponse,
   type LocalAgentsResponse,
@@ -33,6 +35,68 @@ import {
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'The desktop app could not make that change.';
+}
+
+/** How the sign-in stands, with the command to run by hand for when the browser does not open. */
+function SignInNote({ agent }: { agent: LocalAgent }): JSX.Element {
+  const [showCommand, setShowCommand] = useState(false);
+  let state = agent.signInFailed ? 'Sign-in did not finish. Try again.' : 'Signed out.';
+
+  if (agent.signingIn) {
+    state = 'Finish signing in in your browser.';
+  }
+
+  return (
+    <div className="fk:space-y-1 fk:text-xs">
+      <p className="fk:text-muted-foreground" role="status">
+        <span className="fk:text-amber-600">{state}</span>
+        {agent.signInNote ? ` ${agent.signInNote}` : ''}{' '}
+        <button
+          aria-expanded={showCommand}
+          className="fk:cursor-pointer fk:underline fk:underline-offset-2"
+          type="button"
+          onClick={() => {
+            setShowCommand((shown) => !shown);
+          }}
+        >
+          Having trouble?
+        </button>
+      </p>
+      {showCommand ? (
+        <p className="fk:text-muted-foreground">
+          Run this in a terminal, then refresh:{' '}
+          <code className="fk:rounded fk:bg-muted fk:px-1 fk:font-mono fk:break-all fk:select-all">
+            {agent.signInCommand}
+          </code>
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** A newer version of the program, its update while it runs, or how to do it by hand when it did not work. */
+function UpdateNote({ agent }: { agent: LocalAgent }): JSX.Element | null {
+  if (agent.updating) {
+    return (
+      <p className="fk:text-xs fk:text-muted-foreground" role="status">
+        Updating. This can take a few minutes; chats with {agent.name} wait until it is done.
+      </p>
+    );
+  }
+
+  if (!agent.newVersion) {
+    return null;
+  }
+
+  return agent.updateFailed ? (
+    <p className="fk:text-xs fk:text-muted-foreground" role="status">
+      <span className="fk:text-amber-600">Version {agent.newVersion} was not installed.</span> Try again, or run{' '}
+      <code className="fk:rounded fk:bg-muted fk:px-1 fk:font-mono fk:select-all">{agent.updateCommand}</code> in a
+      terminal to see why.
+    </p>
+  ) : (
+    <p className="fk:text-xs fk:text-muted-foreground">Version {agent.newVersion} is available.</p>
+  );
 }
 
 /** What stands between this agent and being used, in the order the person has to deal with it. */
@@ -54,6 +118,11 @@ function AgentNote({ agent }: { agent: LocalAgent }): JSX.Element | null {
     );
   }
 
+  if (!agent.signedIn && agent.signingIn !== undefined) {
+    return <SignInNote agent={agent} />;
+  }
+
+  // A desktop app that cannot start the sign-in itself.
   if (!agent.signedIn) {
     return (
       <p className="fk:text-xs fk:text-amber-600">
@@ -100,7 +169,34 @@ function AgentRow({
           </p>
         ) : null}
         <AgentNote agent={agent} />
+        <UpdateNote agent={agent} />
       </div>
+      {agent.installed && !agent.signedIn && agent.signingIn !== undefined ? (
+        <Button
+          aria-label={agent.signingIn ? `Cancel signing in to ${agent.name}` : `Sign in to ${agent.name}`}
+          disabled={busy}
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            onChange(() => changeLocalAgentSignIn(projectId, agent.id, agent.signingIn ? 'cancel' : 'start'));
+          }}
+        >
+          {agent.signingIn ? 'Cancel' : 'Sign in'}
+        </Button>
+      ) : null}
+      {agent.newVersion || agent.updating ? (
+        <Button
+          aria-label={agent.updating ? `Updating ${agent.name}` : `Update ${agent.name} to ${agent.newVersion ?? ''}`}
+          disabled={busy || agent.updating}
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            onChange(() => updateLocalAgent(projectId, agent.id));
+          }}
+        >
+          {agent.updating ? 'Updating…' : 'Update'}
+        </Button>
+      ) : null}
       <Switch
         checked={agent.enabled}
         disabled={busy || !agent.installed}
@@ -302,7 +398,29 @@ export function LocalAgentsPage(): JSX.Element {
   const { currentProjectId } = useConfig();
   const available = hasLocalAgents();
   const key = available && currentProjectId ? localAgentPaths(currentProjectId).agents() : null;
-  const { data, error, isLoading, mutate } = useSWR<LocalAgentsResponse>(key, fetcher, { revalidateOnFocus: true });
+  /** Agents whose sign-in was open at the last look, to say when one is done. */
+  const signingIn = useRef(new Set<string>());
+  /** The same for updates. */
+  const updating = useRef(new Set<string>());
+  const { data, error, isLoading, mutate } = useSWR<LocalAgentsResponse>(key, fetcher, {
+    onSuccess: ({ agents: latest }) => {
+      for (const agent of latest) {
+        if (agent.signedIn && signingIn.current.has(agent.id)) {
+          toast.success(`Signed in to ${agent.name}.`);
+        }
+
+        if (updating.current.has(agent.id) && !agent.updating && !agent.updateFailed) {
+          toast.success(`${agent.name} is updated to ${agent.version ?? 'the newest version'}.`);
+        }
+      }
+
+      signingIn.current = new Set(latest.filter((agent) => agent.signingIn).map((agent) => agent.id));
+      updating.current = new Set(latest.filter((agent) => agent.updating).map((agent) => agent.id));
+    },
+    // While the person signs in in their browser, or a program updates, look every two seconds.
+    refreshInterval: (latest) => (latest?.agents.some((agent) => agent.signingIn || agent.updating) ? 2_000 : 0),
+    revalidateOnFocus: true,
+  });
   const [busyId, setBusyId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 

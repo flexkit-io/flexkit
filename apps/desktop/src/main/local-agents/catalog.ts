@@ -4,6 +4,8 @@
  * an agent means adding an entry here (and, later, a driver for it).
  */
 
+import type { LatestVersionSource } from './latest-version.ts';
+
 export interface LocalAgentCommandResult {
   /** Exit code; null when the program could not be started or timed out. */
   code: number | null;
@@ -23,6 +25,11 @@ export interface LocalAgentDefinition {
   isSignedIn: (result: LocalAgentCommandResult) => boolean;
   /** What the person runs in a terminal to sign in: always the vendor's own flow. */
   signInCommand: string;
+  /** The same command as arguments, for the app to run. It opens the browser by itself and needs no terminal. */
+  signInArgs: readonly string[];
+  /** The program's own update command. It updates the way the program was installed: npm, Homebrew or its installer. */
+  updateArgs: readonly string[];
+  latestVersion: LatestVersionSource;
   /**
    * The variable that names the folder the program keeps its sign-in and
    * settings in. When set, the app gives the program a folder of its own, so
@@ -63,6 +70,10 @@ export const LOCAL_AGENTS: readonly LocalAgentDefinition[] = [
     statusArgs: ['auth', 'status', '--json'],
     isSignedIn: isClaudeSignedIn,
     signInCommand: 'claude auth login',
+    signInArgs: ['auth', 'login'],
+    updateArgs: ['update'],
+    // Claude Code updates itself, to its latest or its stable release as the person chose. Only one behind both is old.
+    latestVersion: { package: '@anthropic-ai/claude-code', tag: 'stable' },
     installUrl: 'https://claude.com/claude-code',
     chat: true,
   },
@@ -74,6 +85,9 @@ export const LOCAL_AGENTS: readonly LocalAgentDefinition[] = [
     statusArgs: ['login', 'status'],
     isSignedIn: ({ code }) => code === 0,
     signInCommand: 'codex login',
+    signInArgs: ['login'],
+    updateArgs: ['update'],
+    latestVersion: { package: '@openai/codex', tag: 'latest' },
     // The app server cannot leave the person's own config and MCP servers out; a home of its own has none.
     homeEnv: 'CODEX_HOME',
     installUrl: 'https://developers.openai.com/codex',
