@@ -251,6 +251,10 @@ async function handleChats(
  * - `GET /agents`: every agent the app knows and its state on this computer (`?fresh=1` skips the cache).
  * - `PUT /agents/<id>` with `{ enabled }`: the person turns an agent on or off.
  * - `POST /agents/<id>/path` with `{ action: 'choose' | 'reset' }`: pick the program in a system dialog, or go back to the lookup.
+ * - `POST /agents/<id>/sign-in` with `{ action: 'start' | 'cancel' }`: run the program's own sign-in, which opens
+ *   the person's browser, or stop it. `signingIn` and `signedIn` in the agent's state say how it goes.
+ * - `POST /agents/<id>/update`: run the program's own update. `updating` and `newVersion` in the agent's state say
+ *   how it goes.
  * - `GET /folders`: the folders on this computer agents may read in this project, and whether they may ask to
  *   change files and run commands (`actions`).
  * - `POST /folders` with `{ action: 'add' }`: pick one more in a system dialog. With
@@ -373,7 +377,7 @@ export function createLocalAgentHandler({
       return agentChange(() => agents.setEnabled(id, enabled));
     }
 
-    if (action !== 'path') {
+    if (action !== 'path' && action !== 'sign-in' && action !== 'update') {
       return notFound();
     }
 
@@ -381,7 +385,23 @@ export function createLocalAgentHandler({
       return methodNotAllowed('POST');
     }
 
+    if (action === 'update') {
+      return agentChange(() => agents.update(id));
+    }
+
     const body = await readBody(request);
+
+    if (action === 'sign-in') {
+      if (body?.action === 'start') {
+        return agentChange(() => agents.signIn(id));
+      }
+
+      if (body?.action === 'cancel') {
+        return agentChange(() => agents.cancelSignIn(id));
+      }
+
+      return json({ error: 'Expected { "action": "start" | "cancel" }' }, 400);
+    }
 
     if (body?.action === 'choose') {
       return agentChange(() => agents.choosePath(id));

@@ -167,6 +167,8 @@ interface Run {
 }
 
 export interface LocalAgentChats {
+  /** Whether an agent is writing a reply in any chat, or a reply is about to start. */
+  isRunning: (agentId: string) => boolean;
   /** Starts a chat with its first message. */
   start: (
     projectId: string,
@@ -881,6 +883,9 @@ export function createLocalAgentChats({
   }
 
   return {
+    // A chat that is starting has already been told it may; which agent it is for is not known here.
+    isRunning: (agentId) =>
+      starting.size > 0 || [...runs.values()].some((run) => !run.finished && run.stored.agentId === agentId),
     start: async (projectId, input) => {
       const message = await readMessage(projectId, input);
       const choice = parseLocalModelId(input.modelId);

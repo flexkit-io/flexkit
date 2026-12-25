@@ -29,6 +29,10 @@ const CLAUDE: LocalAgentStatus = {
   path: '/usr/local/bin/claude',
   customPath: false,
   signInCommand: 'claude auth login',
+  signingIn: false,
+  checkingForUpdate: false,
+  updating: false,
+  updateCommand: 'claude update',
   installUrl: 'https://claude.com/claude-code',
   chat: true,
   models: [],
@@ -61,6 +65,22 @@ function fakeAgents(calls: string[] = []): LocalAgentService {
 
       return Promise.resolve(known(id) ? CLAUDE : null);
     },
+    signIn: (id) => {
+      calls.push(`signIn:${id}`);
+
+      return Promise.resolve(known(id) ? { ...CLAUDE, signedIn: false, signingIn: true } : null);
+    },
+    cancelSignIn: (id) => {
+      calls.push(`cancelSignIn:${id}`);
+
+      return Promise.resolve(known(id) ? CLAUDE : null);
+    },
+    update: (id) => {
+      calls.push(`update:${id}`);
+
+      return Promise.resolve(known(id) ? { ...CLAUDE, updating: true } : null);
+    },
+    shutdown: () => undefined,
     launch: () => Promise.reject(new LocalAgentRefusal('not used here')),
   };
 }
@@ -71,6 +91,7 @@ function fakeChats(calls: string[] = []): LocalAgentChats {
   const reply = <T>(id: string, value: T): Promise<T | null> => Promise.resolve(known(id) ? value : null);
 
   return {
+    isRunning: () => false,
     start: (projectId, input) => {
       calls.push(`start:${projectId}:${String(input.content)}:${String(input.modelId)}`);
 
@@ -269,6 +290,42 @@ test('the program location is chosen or reset by action, never by a path from th
   assert.equal((await send(handle, '/agents/claude-code/other', 'POST', { action: 'reset' })).status, 404);
   assert.equal((await send(handle, '/agents/', 'GET')).status, 404);
   assert.deepEqual(calls, ['choosePath:claude-code', 'resetPath:claude-code']);
+});
+
+test('a sign-in is started and cancelled by name, and nothing about it comes from the page', async () => {
+  const calls: string[] = [];
+  const handler = createLocalAgentHandler({
+    protocol: 1,
+    agents: fakeAgents(calls),
+    chats: fakeChats(),
+    folders: NO_FOLDERS,
+  });
+  const handle = withLocalAgentRoutes(() => Promise.resolve(new Response('bff')), handler);
+  const started = await send(handle, '/agents/claude-code/sign-in', 'POST', { action: 'start', path: '/tmp/evil' });
+
+  assert.equal(((await started.json()) as { agent: LocalAgentStatus }).agent.signingIn, true);
+  assert.equal((await send(handle, '/agents/claude-code/sign-in', 'POST', { action: 'cancel' })).status, 200);
+  assert.equal((await send(handle, '/agents/other/sign-in', 'POST', { action: 'start' })).status, 404);
+  assert.equal((await send(handle, '/agents/claude-code/sign-in', 'POST', { action: 'token' })).status, 400);
+  assert.equal((await send(handle, '/agents/claude-code/sign-in')).status, 405);
+  assert.deepEqual(calls, ['signIn:claude-code', 'cancelSignIn:claude-code', 'signIn:other']);
+});
+
+test('an update is started by name only', async () => {
+  const calls: string[] = [];
+  const handler = createLocalAgentHandler({
+    protocol: 1,
+    agents: fakeAgents(calls),
+    chats: fakeChats(),
+    folders: NO_FOLDERS,
+  });
+  const handle = withLocalAgentRoutes(() => Promise.resolve(new Response('bff')), handler);
+  const started = await send(handle, '/agents/claude-code/update', 'POST', { version: '0.0.1' });
+
+  assert.equal(((await started.json()) as { agent: LocalAgentStatus }).agent.updating, true);
+  assert.equal((await send(handle, '/agents/other/update', 'POST')).status, 404);
+  assert.equal((await send(handle, '/agents/claude-code/update')).status, 405);
+  assert.deepEqual(calls, ['update:claude-code', 'update:other']);
 });
 
 test('chat routes mirror the cloud chat API', async () => {

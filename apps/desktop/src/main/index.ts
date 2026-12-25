@@ -60,6 +60,7 @@ function createLocalAgents(): { handle: LocalAgentHandler; shutdown: () => void 
       LOCAL_AGENTS.map((agent) => agent.id)
     ),
     deps: defaultDetectDeps(),
+    isBusy: (agentId) => chats.isRunning(agentId),
     // The program to run is picked in the system's own dialog, never named by the page.
     homeDir: (definition) => join(root, `${definition.id}-home`),
     // Each program is asked for its own models: Claude Code in its help, Codex through its app server.
@@ -170,6 +171,7 @@ function createLocalAgents(): { handle: LocalAgentHandler; shutdown: () => void 
       sync.shutdown();
       chats.shutdown();
       relay.shutdown();
+      agents.shutdown();
     },
   };
 }
