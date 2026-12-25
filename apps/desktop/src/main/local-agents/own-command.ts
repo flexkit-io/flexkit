@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 
-/** How long a program's own command may take before it is stopped: the person finishing in the browser, or a download. */
+/** How long the person has to finish in the browser before the program is stopped. */
 const COMMAND_LIMIT_MS = 10 * 60 * 1000;
 /** How long a program gets to stop by itself before it is ended. */
 const STOP_GRACE_MS = 3_000;
@@ -16,6 +16,8 @@ export type StartCommand = (target: {
   args: readonly string[];
   cwd: string;
   env: NodeJS.ProcessEnv;
+  /** When it is stopped if it has not ended; null for never. Ten minutes when left out. */
+  limitMs?: number | null;
 }) => RunningCommand;
 
 /**
@@ -25,10 +27,13 @@ export type StartCommand = (target: {
  * Code also exits with 0 when its sign-in is stopped. Whether it worked is
  * asked of the program afterwards.
  */
-export function startCommand(
-  { path, args, cwd, env }: Parameters<StartCommand>[0],
-  limitMs = COMMAND_LIMIT_MS
-): RunningCommand {
+export function startCommand({
+  path,
+  args,
+  cwd,
+  env,
+  limitMs = COMMAND_LIMIT_MS,
+}: Parameters<StartCommand>[0]): RunningCommand {
   const child = spawn(path, [...args], { cwd, env, stdio: 'ignore', windowsHide: true });
   let killTimer: NodeJS.Timeout | undefined;
 
@@ -41,7 +46,7 @@ export function startCommand(
     killTimer = setTimeout(() => child.kill('SIGKILL'), STOP_GRACE_MS);
   }
 
-  const limit = setTimeout(stop, limitMs);
+  const limit = limitMs === null ? undefined : setTimeout(stop, limitMs);
   const done = new Promise<void>((resolve) => {
     function finish(): void {
       clearTimeout(limit);

@@ -684,3 +684,50 @@ test('a change the agent asks for waits in the chat for the person, and ends wit
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('an agent counts as writing a reply from the moment a chat starts, before its program does', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'flexkit-local-running-'));
+  let letLaunch = (): void => undefined;
+  let endTurn = (): void => undefined;
+  const chats = createLocalAgentChats({
+    dir: join(dir, 'chats'),
+    workspaceDir: (projectId) => join(dir, 'workspaces', projectId),
+    launch: () =>
+      new Promise((resolve) => {
+        letLaunch = () => {
+          resolve({ definition: CLAUDE, path: '/bin/true', searchPath: '/usr/bin', env: {} });
+        };
+      }),
+    drivers: {
+      'claude-code': {
+        start: () => ({
+          done: new Promise((resolve) => {
+            endTurn = () => {
+              resolve({ status: 'complete', error: null, sessionId: 's' });
+            };
+          }),
+          interrupt: () => undefined,
+        }),
+      },
+    },
+    env: {},
+  });
+
+  try {
+    assert.equal(chats.isRunning('claude-code'), false);
+
+    const started = chats.start('project1', { content: 'hi', modelId: MODEL });
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(chats.isRunning('claude-code'), true);
+    letLaunch();
+    await started;
+    assert.equal(chats.isRunning('claude-code'), true);
+    assert.equal(chats.isRunning('codex'), false);
+    endTurn();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(chats.isRunning('claude-code'), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

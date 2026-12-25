@@ -32,9 +32,11 @@ export interface LocalAgent {
   signInNote?: string;
   /** A later version than the installed one, when there is one. */
   newVersion?: string;
+  /** The newest version is still being looked up. Absent in older desktop apps. */
+  checkingForUpdate?: boolean;
   /** The program's own update is running. Absent in older desktop apps, which cannot start one. */
   updating?: boolean;
-  /** The last update started from the app did not bring the new version. */
+  /** The last update started from the app did not bring the new version, or left the program unable to start. */
   updateFailed?: boolean;
   /** The update as a command, for the person to run in a terminal. */
   updateCommand?: string;

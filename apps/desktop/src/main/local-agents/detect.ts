@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { access, constants } from 'node:fs/promises';
+import { access, constants, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { parseAgentVersion } from './catalog.ts';
@@ -19,6 +19,8 @@ export interface DetectDeps {
     options: { env: NodeJS.ProcessEnv; timeoutMs: number }
   ) => Promise<LocalAgentCommandResult>;
   isExecutable: (path: string) => Promise<boolean>;
+  /** Where a program really is, behind any links. */
+  realPath: (path: string) => Promise<string>;
 }
 
 export interface LocalAgentDetection {
@@ -66,7 +68,14 @@ async function isExecutable(path: string): Promise<boolean> {
 }
 
 export function defaultDetectDeps(): DetectDeps {
-  return { env: process.env, platform: process.platform, home: homedir(), run, isExecutable };
+  return {
+    env: process.env,
+    platform: process.platform,
+    home: homedir(),
+    run,
+    isExecutable,
+    realPath: (path) => realpath(path),
+  };
 }
 
 /**

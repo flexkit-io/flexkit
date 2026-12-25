@@ -88,6 +88,15 @@ function UpdateNote({ agent }: { agent: LocalAgent }): JSX.Element | null {
     return null;
   }
 
+  // There is no program left to try again with; the note above says how to install it.
+  if (!agent.installed) {
+    return (
+      <p className="fk:text-xs fk:text-amber-600" role="status">
+        The update did not finish, and {agent.name} no longer starts. Install it again.
+      </p>
+    );
+  }
+
   return agent.updateFailed ? (
     <p className="fk:text-xs fk:text-muted-foreground" role="status">
       <span className="fk:text-amber-600">Version {agent.newVersion} was not installed.</span> Try again, or run{' '}
@@ -174,7 +183,7 @@ function AgentRow({
       {agent.installed && !agent.signedIn && agent.signingIn !== undefined ? (
         <Button
           aria-label={agent.signingIn ? `Cancel signing in to ${agent.name}` : `Sign in to ${agent.name}`}
-          disabled={busy}
+          disabled={busy || agent.updating}
           size="sm"
           variant="outline"
           onClick={() => {
@@ -184,10 +193,10 @@ function AgentRow({
           {agent.signingIn ? 'Cancel' : 'Sign in'}
         </Button>
       ) : null}
-      {agent.newVersion || agent.updating ? (
+      {agent.installed && (agent.newVersion || agent.updating) ? (
         <Button
           aria-label={agent.updating ? `Updating ${agent.name}` : `Update ${agent.name} to ${agent.newVersion ?? ''}`}
-          disabled={busy || agent.updating}
+          disabled={busy || agent.updating || agent.signingIn}
           size="sm"
           variant="outline"
           onClick={() => {
@@ -409,16 +418,17 @@ export function LocalAgentsPage(): JSX.Element {
           toast.success(`Signed in to ${agent.name}.`);
         }
 
-        if (updating.current.has(agent.id) && !agent.updating && !agent.updateFailed) {
-          toast.success(`${agent.name} is updated to ${agent.version ?? 'the newest version'}.`);
+        if (updating.current.has(agent.id) && !agent.updating && !agent.updateFailed && agent.version) {
+          toast.success(`${agent.name} is updated to ${agent.version}.`);
         }
       }
 
       signingIn.current = new Set(latest.filter((agent) => agent.signingIn).map((agent) => agent.id));
       updating.current = new Set(latest.filter((agent) => agent.updating).map((agent) => agent.id));
     },
-    // While the person signs in in their browser, or a program updates, look every two seconds.
-    refreshInterval: (latest) => (latest?.agents.some((agent) => agent.signingIn || agent.updating) ? 2_000 : 0),
+    // While the person signs in in their browser, a program updates or its newest version is looked up, look again.
+    refreshInterval: (latest) =>
+      latest?.agents.some((agent) => agent.signingIn || agent.updating || agent.checkingForUpdate) ? 2_000 : 0,
     revalidateOnFocus: true,
   });
   const [busyId, setBusyId] = useState<string | null>(null);

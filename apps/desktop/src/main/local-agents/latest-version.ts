@@ -1,27 +1,41 @@
 const LOOKUP_TIMEOUT_MS = 4_000;
 const VERSION = /^\d+\.\d+\.\d+$/;
 
-/** Where the newest version of a program is looked up: a tag of its npm package, whichever way it was installed. */
-export interface LatestVersionSource {
-  package: string;
-  tag: string;
+/** Where the newest version of a program is looked up: a tag of its npm package, or a Homebrew cask. */
+export type LatestVersionSource = { package: string; tag: string } | { cask: string };
+
+/**
+ * Homebrew can be hours behind npm, and its installs are updated by
+ * Homebrew. For one of those its own version is the one that can be had.
+ */
+export async function latestVersionSource(
+  source: LatestVersionSource,
+  path: string,
+  realPath: (path: string) => Promise<string>
+): Promise<LatestVersionSource> {
+  const cask = /\/Caskroom\/([a-z0-9][a-z0-9@.+-]*)\//.exec(await realPath(path).catch(() => path))?.[1];
+
+  return cask === undefined ? source : { cask };
 }
 
 /**
- * The version a program's npm tag points to, or null when it cannot be told.
- * The request says nothing about the person or what they have installed.
+ * The version a source has now, or null when it cannot be told. The request
+ * says nothing about the person or what they have installed.
  */
 export async function fetchLatestVersion(
   source: LatestVersionSource,
   request: typeof fetch = fetch
 ): Promise<string | null> {
+  const [url, field] =
+    'cask' in source
+      ? [`https://formulae.brew.sh/api/cask/${encodeURIComponent(source.cask)}.json`, 'version']
+      : [`https://registry.npmjs.org/-/package/${source.package}/dist-tags`, source.tag];
+
   try {
-    const response = await request(`https://registry.npmjs.org/-/package/${source.package}/dist-tags`, {
-      credentials: 'omit',
-      signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
-    });
-    const tags: unknown = response.ok ? await response.json() : null;
-    const version = typeof tags === 'object' && tags !== null ? (tags as { [tag: string]: unknown })[source.tag] : null;
+    const response = await request(url, { credentials: 'omit', signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS) });
+    const answer: unknown = response.ok ? await response.json() : null;
+    const version =
+      typeof answer === 'object' && answer !== null ? (answer as { [name: string]: unknown })[field] : null;
 
     return typeof version === 'string' && VERSION.test(version) ? version : null;
   } catch {

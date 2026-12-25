@@ -30,6 +30,7 @@ const CLAUDE: LocalAgentStatus = {
   customPath: false,
   signInCommand: 'claude auth login',
   signingIn: false,
+  checkingForUpdate: false,
   updating: false,
   updateCommand: 'claude update',
   installUrl: 'https://claude.com/claude-code',
