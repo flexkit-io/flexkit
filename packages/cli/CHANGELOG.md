@@ -1,5 +1,12 @@
 # @flexkit/cli
 
+## 0.1.31
+
+### Patch Changes
+
+- Updated dependencies [e276145]
+  - @flexkit/schema@0.2.16
+
 ## 0.1.30
 
 ### Patch Changes
