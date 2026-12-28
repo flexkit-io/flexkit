@@ -8,6 +8,7 @@
     "target": "ES2022",
     "lib": ["ES2022", "DOM"],
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "types": ["node"]
   },
   "include": ["electron.vite.config.ts", "src/globals.d.ts", "src/main/**/*", "src/preload/**/*"]

@@ -200,7 +200,12 @@ export function setupUpdater(getWindow: () => BrowserWindow | null): Updater {
     withPrompt(async () => {
       promptedVersion = version;
 
-      const { choice, autoDownload } = await showUpdateDialog({ kind: 'ready', version, autoDownload: settings.autoDownload, parent: getWindow() });
+      const { choice, autoDownload } = await showUpdateDialog({
+        kind: 'ready',
+        version,
+        autoDownload: settings.autoDownload,
+        parent: getWindow(),
+      });
 
       record(version, choice, autoDownload);
 
@@ -218,7 +223,12 @@ export function setupUpdater(getWindow: () => BrowserWindow | null): Updater {
     withPrompt(async () => {
       offeredVersion = version;
 
-      const { choice, autoDownload } = await showUpdateDialog({ kind: 'available', version, autoDownload: settings.autoDownload, parent: getWindow() });
+      const { choice, autoDownload } = await showUpdateDialog({
+        kind: 'available',
+        version,
+        autoDownload: settings.autoDownload,
+        parent: getWindow(),
+      });
 
       record(version, choice, autoDownload);
 

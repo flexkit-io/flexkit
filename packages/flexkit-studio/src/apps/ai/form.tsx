@@ -69,6 +69,7 @@ import { flexkitDomain } from '../../core/domains';
 import { useCanMutate } from '../../core/permissions';
 import { canMakePersonal, isMemberPersonalOnly, needsPersonalConversionConfirm } from './automation-access';
 import { fetcher, FetcherError, getWebhookTriggerUrl, paths, type ApiClient } from './api';
+import { ModelPicker } from './model-picker';
 import {
   coerceEffort,
   findModelByKey,
@@ -1028,7 +1029,11 @@ function JobTriggerRow({
       <Select
         value={trigger.job}
         onValueChange={(job) =>
-          onChange({ ...trigger, automationId: job === 'schema_deploy' ? null : trigger.automationId, job: job as AutomationJobKind })
+          onChange({
+            ...trigger,
+            automationId: job === 'schema_deploy' ? null : trigger.automationId,
+            job: job as AutomationJobKind,
+          })
         }
       >
         <SelectTrigger className="fk:h-7 fk:w-auto fk:text-xs">
@@ -1112,7 +1117,13 @@ function formatConditionValue(value: unknown): string {
  * Keeps the typed text while the parsed value goes to the trigger, so "5." or
  * "null" stay in the field as typed instead of being rewritten mid-typing.
  */
-function PollValueInput({ onChange, value }: { onChange: (_value: string | number | boolean | null) => void; value: unknown }): JSX.Element {
+function PollValueInput({
+  onChange,
+  value,
+}: {
+  onChange: (_value: string | number | boolean | null) => void;
+  value: unknown;
+}): JSX.Element {
   const [text, setText] = useState(() => formatConditionValue(value));
 
   return (
@@ -1130,7 +1141,13 @@ function PollValueInput({ onChange, value }: { onChange: (_value: string | numbe
 }
 
 /** "Every [15] minutes, run when [path] [≥] [10]" over a read-only GraphQL query. */
-function PollTriggerRow({ onChange, trigger }: { onChange: (_trigger: PollFormTrigger) => void; trigger: PollFormTrigger }): JSX.Element {
+function PollTriggerRow({
+  onChange,
+  trigger,
+}: {
+  onChange: (_trigger: PollFormTrigger) => void;
+  trigger: PollFormTrigger;
+}): JSX.Element {
   const queryId = useId();
   const { condition } = trigger;
 
@@ -1177,7 +1194,10 @@ function PollTriggerRow({ onChange, trigger }: { onChange: (_trigger: PollFormTr
             onValueChange={(op) =>
               onChange({
                 ...trigger,
-                condition: op === 'exists' ? { op: 'exists', path: condition.path } : { ...condition, op: op as AutomationPollConditionOp },
+                condition:
+                  op === 'exists'
+                    ? { op: 'exists', path: condition.path }
+                    : { ...condition, op: op as AutomationPollConditionOp },
               })
             }
           >
@@ -1193,7 +1213,10 @@ function PollTriggerRow({ onChange, trigger }: { onChange: (_trigger: PollFormTr
             </SelectContent>
           </Select>
           {condition.op === 'exists' ? null : (
-            <PollValueInput value={condition.value} onChange={(value) => onChange({ ...trigger, condition: { ...condition, value } })} />
+            <PollValueInput
+              value={condition.value}
+              onChange={(value) => onChange({ ...trigger, condition: { ...condition, value } })}
+            />
           )}
         </div>
       ) : null}
@@ -1252,7 +1275,10 @@ function TriggersField({
     <div className="fk:rounded-lg fk:border fk:bg-muted/60 fk:dark:bg-muted/30 fk:corner-squircle">
       {triggers.map((trigger) => (
         <Fragment key={trigger.key}>
-          <div className="fk:group fk:rounded-md fk:m-1.5 fk:p-1.5 fk:hover:bg-muted fk:corner-squircle" key={trigger.key}>
+          <div
+            className="fk:group fk:rounded-md fk:m-1.5 fk:p-1.5 fk:hover:bg-muted fk:corner-squircle"
+            key={trigger.key}
+          >
             <div className="fk:flex fk:items-center fk:gap-3">
               {trigger.type === 'schedule' ? (
                 <ClockIcon className="fk:size-4 fk:shrink-0 fk:text-muted-foreground" />
@@ -1491,7 +1517,9 @@ function isNotifyRule(value: string): value is AutomationNotifyRule {
 }
 
 export function AutomationForm({ api, automation, mode, onSaved, projectId }: AutomationFormProps): JSX.Element {
-  const [pluginUsages, setPluginUsages] = useState<AutomationToolConfigInput[]>((automation?.toolConfigs ?? []).filter((entry) => !['slack', 'teams'].includes(entry.pluginId)));
+  const [pluginUsages, setPluginUsages] = useState<AutomationToolConfigInput[]>(
+    (automation?.toolConfigs ?? []).filter((entry) => !['slack', 'teams'].includes(entry.pluginId))
+  );
   const [name, setName] = useState(automation?.name ?? '');
   const [instructions, setInstructions] = useState(automation?.instructions ?? '');
   const [enabled, setEnabled] = useState(automation?.enabled ?? false);
@@ -1524,12 +1552,12 @@ export function AutomationForm({ api, automation, mode, onSaved, projectId }: Au
   const [connectingProvider, setConnectingProvider] = useState<AutomationToolProvider | null>(null);
   const { mutate: revalidateKey } = useSWRConfig();
   // Pinned delivery workspace per provider; null = the provider's primary project account.
-  const [deliveryConnectionIds, setDeliveryConnectionIds] = useState<{ [provider in AutomationToolProvider]: string | null }>(
-    () => ({
-      slack: automation?.toolConfigs?.find((entry) => entry.pluginId === 'slack')?.connectionId ?? null,
-      teams: automation?.toolConfigs?.find((entry) => entry.pluginId === 'teams')?.connectionId ?? null,
-    })
-  );
+  const [deliveryConnectionIds, setDeliveryConnectionIds] = useState<{
+    [provider in AutomationToolProvider]: string | null;
+  }>(() => ({
+    slack: automation?.toolConfigs?.find((entry) => entry.pluginId === 'slack')?.connectionId ?? null,
+    teams: automation?.toolConfigs?.find((entry) => entry.pluginId === 'teams')?.connectionId ?? null,
+  }));
   const channelRequestRef = useRef<{ [provider in AutomationToolProvider]?: string | null }>({});
   // Tools form state is seeded once per automation; SWR refetches (e.g. on window focus after
   // a connect popup) must not discard local edits.
@@ -1580,7 +1608,10 @@ export function AutomationForm({ api, automation, mode, onSaved, projectId }: Au
   // The API lists Auto first, so a new automation starts on Auto.
   const effectiveModelKey = selectedModelKey || (modelOptions[0] ? getModelKey(modelOptions[0]) : '');
   const selectedModel = findModelByKey(modelOptions, effectiveModelKey);
-  const effectiveEffort = coerceEffort(selectedModel, effort ?? (modelKey === null ? (storedSelection?.effort ?? null) : null));
+  const effectiveEffort = coerceEffort(
+    selectedModel,
+    effort ?? (modelKey === null ? (storedSelection?.effort ?? null) : null)
+  );
   const effortOptions = getEffortOptions(selectedModel);
   const effectiveModelId = effectiveModelKey
     ? formatModelSelection({ effort: effectiveEffort, modelKey: effectiveModelKey }, modelOptions)
@@ -1668,9 +1699,7 @@ export function AutomationForm({ api, automation, mode, onSaved, projectId }: Au
 
     return [...extras, ...fromCatalog];
   }, [customToolNames, customToolsByName, customToolsCatalog?.tools]);
-  const customToolsStatus = customToolsCatalog
-    ? getCustomToolsStatus(customToolsCatalog)
-    : '';
+  const customToolsStatus = customToolsCatalog ? getCustomToolsStatus(customToolsCatalog) : '';
 
   useEffect(() => {
     if (!skillsData) {
@@ -1741,7 +1770,11 @@ export function AutomationForm({ api, automation, mode, onSaved, projectId }: Au
           (memberPersonalOnly &&
             trigger.job === 'bulk_action' &&
             !(automation?.triggers ?? []).some(
-              (saved) => saved.type === 'job' && saved.job === 'bulk_action' && !saved.automationId && saved.outcome === trigger.outcome
+              (saved) =>
+                saved.type === 'job' &&
+                saved.job === 'bulk_action' &&
+                !saved.automationId &&
+                saved.outcome === trigger.outcome
             )))
       ) {
         triggerErrors[trigger.key] = 'Choose the automation whose runs start this one';
@@ -1753,7 +1786,8 @@ export function AutomationForm({ api, automation, mode, onSaved, projectId }: Au
           trigger.intervalMinutes < MIN_POLL_INTERVAL_MINUTES ||
           trigger.intervalMinutes > MAX_POLL_INTERVAL_MINUTES
         ) {
-          triggerErrors[trigger.key] = `Check every ${MIN_POLL_INTERVAL_MINUTES.toString()} to ${MAX_POLL_INTERVAL_MINUTES.toString()} minutes`;
+          triggerErrors[trigger.key] =
+            `Check every ${MIN_POLL_INTERVAL_MINUTES.toString()} to ${MAX_POLL_INTERVAL_MINUTES.toString()} minutes`;
         } else if (!trigger.query.trim()) {
           triggerErrors[trigger.key] = 'Enter the read-only GraphQL query to check';
         } else if (trigger.condition && !trigger.condition.path.trim()) {
@@ -2042,7 +2076,12 @@ export function AutomationForm({ api, automation, mode, onSaved, projectId }: Au
 
     // Making a shared automation personal hides it from everyone else and drops its subscribers: confirm first.
     if (
-      needsPersonalConversionConfirm({ memberPersonalOnly, nextVisibility: visibility, saved: automation, userId: auth.user?.id })
+      needsPersonalConversionConfirm({
+        memberPersonalOnly,
+        nextVisibility: visibility,
+        saved: automation,
+        userId: auth.user?.id,
+      })
     ) {
       setIsConfirmingPersonal(true);
 
@@ -2282,30 +2321,17 @@ export function AutomationForm({ api, automation, mode, onSaved, projectId }: Au
             className={`fk:rounded-b-md fk:border-x fk:border-b fk:bg-muted/60 fk:dark:bg-muted/30 fk:px-2 fk:py-2 ${showInstructionsError ? 'fk:border-destructive' : 'fk:border-input'} fk:corner-squircle`}
           >
             <div className="fk:flex fk:flex-wrap fk:items-center fk:gap-2">
-              <Select
-                value={effectiveModelKey}
+              <ModelPicker
+                className="fk:h-8 fk:border fk:border-transparent fk:bg-background/90 fk:px-2.5 fk:text-xs fk:shadow-sm fk:hover:border-border"
+                models={modelOptions}
+                placeholder="Select a model"
+                value={effectiveModelKey || null}
                 onValueChange={(nextModelKey) => {
                   setModelKey(nextModelKey);
                   // The new model's default effort applies until the user picks one.
                   setEffort(null);
                 }}
-              >
-                <SelectTrigger
-                  aria-label="Model"
-                  className="fk:w-fit fk:border-transparent fk:bg-background/90 fk:dark:bg-background/90 fk:px-2.5 fk:py-0 fk:text-xs fk:shadow-sm hover:fk:border-border"
-                  size="sm"
-                >
-                  <SelectValue placeholder="Select a model" />
-                </SelectTrigger>
-                <SelectContent align="start">
-                  {modelOptions.map((model) => (
-                    <SelectItem key={getModelKey(model)} value={getModelKey(model)}>
-                      {model.name}
-                      {model.deprecated ? ' (Legacy)' : ''}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              />
               {effortOptions.length > 1 && effectiveEffort ? (
                 <Select value={effectiveEffort} onValueChange={setEffort}>
                   <SelectTrigger
@@ -2514,7 +2540,7 @@ export function AutomationForm({ api, automation, mode, onSaved, projectId }: Au
               </Badge>
             </div>
           </div>
-          <Separator/>
+          <Separator />
 
           {toolsFormData ? (
             TOOL_PROVIDERS.map((provider) => {
@@ -2637,7 +2663,7 @@ export function AutomationForm({ api, automation, mode, onSaved, projectId }: Au
                       </div>
                     ) : null}
                   </div>
-                  <Separator/>
+                  <Separator />
                 </Fragment>
               );
             })
@@ -2722,7 +2748,7 @@ export function AutomationForm({ api, automation, mode, onSaved, projectId }: Au
               </div>
             ) : null}
           </div>
-          <Separator/>
+          <Separator />
 
           {memberPersonalOnly && customToolNames.length === 0 ? null : (
             <>
@@ -2733,8 +2759,8 @@ export function AutomationForm({ api, automation, mode, onSaved, projectId }: Au
                     <div>
                       <div className="fk:text-sm fk:font-medium">Custom tools</div>
                       <p className="fk:text-xs fk:text-muted-foreground">
-                        Attached custom tools can be called during a run. Tools you do not attach stay unavailable to this
-                        automation.
+                        Attached custom tools can be called during a run. Tools you do not attach stay unavailable to
+                        this automation.
                       </p>
                       {customToolsStatus ? (
                         <p
@@ -2763,8 +2789,8 @@ export function AutomationForm({ api, automation, mode, onSaved, projectId }: Au
                 </div>
                 {customToolsCatalog && attachableCustomTools.length === 0 ? (
                   <p className="fk:pl-7 fk:text-xs fk:text-muted-foreground">
-                    No custom tools registered yet. Define them in flexkit.tools.ts, run `flexkit dev` or sync them from the Dashboard, then attach the ones this
-                    automation needs.
+                    No custom tools registered yet. Define them in flexkit.tools.ts, run `flexkit dev` or sync them from
+                    the Dashboard, then attach the ones this automation needs.
                   </p>
                 ) : null}
                 {customToolNames.length > 0 ? (
@@ -2791,19 +2817,25 @@ export function AutomationForm({ api, automation, mode, onSaved, projectId }: Au
                   </div>
                 ) : null}
               </div>
-              <Separator/>
+              <Separator />
             </>
           )}
 
-          <PluginUsagePicker projectId={projectId} personalOnly={memberPersonalOnly} value={pluginUsages} disabled={!canMutate} onChange={(usages) => {
-            setPluginUsages(usages);
+          <PluginUsagePicker
+            projectId={projectId}
+            personalOnly={memberPersonalOnly}
+            value={pluginUsages}
+            disabled={!canMutate}
+            onChange={(usages) => {
+              setPluginUsages(usages);
 
-            // Someone else's automation stays shared; the plugins error then asks for the project account.
-            if (usesEnabledPersonalPlugin(usages) && personalAllowed) {
-              setVisibility('personal');
-              setSpaceId(null);
-            }
-          }} />
+              // Someone else's automation stays shared; the plugins error then asks for the project account.
+              if (usesEnabledPersonalPlugin(usages) && personalAllowed) {
+                setVisibility('personal');
+                setSpaceId(null);
+              }
+            }}
+          />
         </div>
       </div>
 

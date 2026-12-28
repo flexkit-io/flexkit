@@ -15,6 +15,7 @@
     "start": "electron-vite preview",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "test": "node --experimental-strip-types --test \"src/main/**/*.test.ts\"",
     "dist": "node scripts/build-installers.mjs",
     "dist:dir": "node scripts/build-installers.mjs --dir"
   },
@@ -24,6 +25,7 @@
   },
   "devDependencies": {
     "@flexkit/studio": "workspace:*",
+    "@modelcontextprotocol/client": "2.0.0",
     "@types/node": "^20",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",

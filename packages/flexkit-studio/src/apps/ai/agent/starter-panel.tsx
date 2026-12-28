@@ -284,8 +284,8 @@ export function StarterOffer({ projectId }: { projectId: string }): JSX.Element 
         <div className="fk:flex fk:flex-col fk:gap-0.5">
           <p className="fk:font-medium">Start from the commerce starter</p>
           <p className="fk:text-xs fk:text-muted-foreground">
-            22 ready-made entities for catalog, inventory, orders, customers and marketing, with EU, UK and US
-            markets. Usually ready in about a minute.
+            22 ready-made entities for catalog, inventory, orders, customers and marketing, with EU, UK and US markets.
+            Usually ready in about a minute.
           </p>
         </div>
       </div>

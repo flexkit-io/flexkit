@@ -1,6 +1,17 @@
 import type { FormEvent, JSX } from 'react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Eye, GraduationCapIcon, History, Info, LoaderCircle, PenLine, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import {
+  ArrowLeft,
+  Eye,
+  GraduationCapIcon,
+  History,
+  Info,
+  LoaderCircle,
+  PenLine,
+  Plus,
+  RotateCcw,
+  Trash2,
+} from 'lucide-react';
 import Markdown, { type Components } from 'react-markdown';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../../auth/auth-context';
@@ -387,9 +398,15 @@ function SkillPageHeader({ actions, title }: { actions?: JSX.Element; title: str
 
 function SkillDetailSkeleton(): JSX.Element {
   return (
-    <div aria-busy="true" className="fk:flex fk:h-full fk:min-h-0 fk:min-w-0 fk:flex-col fk:gap-3 fk:overflow-hidden fk:pb-3">
+    <div
+      aria-busy="true"
+      className="fk:flex fk:h-full fk:min-h-0 fk:min-w-0 fk:flex-col fk:gap-3 fk:overflow-hidden fk:pb-3"
+    >
       <span className="fk:sr-only">Loading skill</span>
-      <SkillPageHeader actions={<Skeleton className="fk:h-8 fk:w-24" />} title={<Skeleton className="fk:h-5 fk:w-40" />} />
+      <SkillPageHeader
+        actions={<Skeleton className="fk:h-8 fk:w-24" />}
+        title={<Skeleton className="fk:h-5 fk:w-40" />}
+      />
       <div className="fk:m-auto fk:flex fk:min-h-0 fk:w-full fk:max-w-6xl fk:flex-1 fk:flex-col fk:gap-8 fk:px-6">
         <div className="fk:grid fk:shrink-0 fk:gap-3 fk:lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_auto]">
           {['name', 'description'].map((field) => (
@@ -676,7 +693,13 @@ export function SkillForm({ api, mode, onSaved, projectId, skill }: SkillFormPro
               </Button>
             ) : null}
             {mode === 'edit' && skill ? (
-              <Button disabled={isSaving || !canMutate} size="sm" type="button" variant="outline" onClick={() => void deleteSkill()}>
+              <Button
+                disabled={isSaving || !canMutate}
+                size="sm"
+                type="button"
+                variant="outline"
+                onClick={() => void deleteSkill()}
+              >
                 <Trash2 />
                 Delete
               </Button>
@@ -796,7 +819,10 @@ export function SkillForm({ api, mode, onSaved, projectId, skill }: SkillFormPro
             >
               Load
             </FieldHintLabel>
-            <Select value={loadMode} onValueChange={(value) => setLoadMode(value === 'always' ? 'always' : 'on_demand')}>
+            <Select
+              value={loadMode}
+              onValueChange={(value) => setLoadMode(value === 'always' ? 'always' : 'on_demand')}
+            >
               <SelectTrigger aria-label="Load" className="fk:w-fit fk:min-w-32" id="skill-load-mode">
                 <SelectValue />
               </SelectTrigger>
@@ -1010,7 +1036,10 @@ function ReadOnlyCodeSkill({
     let response: Response;
 
     try {
-      response = await fetch(`/api/flexkit/${projectId}/skills/${skill.id}/fork`, { method: 'POST', credentials: 'include' });
+      response = await fetch(`/api/flexkit/${projectId}/skills/${skill.id}/fork`, {
+        method: 'POST',
+        credentials: 'include',
+      });
     } catch {
       setForkError('Unable to create a copy. Try again.');
       setForking(false);
@@ -1035,7 +1064,11 @@ function ReadOnlyCodeSkill({
         actions={
           <div className="fk:flex fk:items-center fk:gap-2">
             <Badge variant="secondary">{skill.source === 'plugin' ? 'Plugin' : 'Code'}</Badge>
-            {skill.source === 'plugin' && <Button type="button" disabled={forking} onClick={() => void fork()} size="sm">Edit a copy</Button>}
+            {skill.source === 'plugin' && (
+              <Button type="button" disabled={forking} onClick={() => void fork()} size="sm">
+                Edit a copy
+              </Button>
+            )}
           </div>
         }
         title={skill.name}
@@ -1044,7 +1077,9 @@ function ReadOnlyCodeSkill({
         <div className="fk:shrink-0 fk:rounded-md fk:border fk:bg-muted/30 fk:px-3 fk:py-2 fk:corner-squircle">
           <p className="fk:text-sm fk:font-medium">Version-controlled skill</p>
           <p className="fk:text-sm fk:text-muted-foreground">
-            {skill.source === 'plugin' ? 'This skill is managed by its plugin. Edit a copy to create a personal Studio skill.' : 'Edit this skill in your repository and re-sync it from the Custom Tools settings.'}
+            {skill.source === 'plugin'
+              ? 'This skill is managed by its plugin. Edit a copy to create a personal Studio skill.'
+              : 'Edit this skill in your repository and re-sync it from the Custom Tools settings.'}
           </p>
         </div>
         <div className="fk:grid fk:min-w-0 fk:shrink-0 fk:gap-3 fk:lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_auto]">
@@ -1052,12 +1087,7 @@ function ReadOnlyCodeSkill({
             <FieldHintLabel hint="Identifying label for this skill" htmlFor="skill-name">
               Name
             </FieldHintLabel>
-            <Input
-              className="fk:opacity-100!"
-              disabled={true}
-              id="skill-name"
-              value={skill.name}
-            />
+            <Input className="fk:opacity-100!" disabled={true} id="skill-name" value={skill.name} />
           </div>
           <div>
             <FieldHintLabel
@@ -1082,11 +1112,12 @@ function ReadOnlyCodeSkill({
               Visibility
             </FieldHintLabel>
             <div className="fk:flex fk:items-center fk:gap-2">
-              <Select
-                disabled={true}
-                value={skill.visibility}
-              >
-                <SelectTrigger aria-label="Visibility" className="fk:w-fit fk:min-w-26 fk:opacity-100!" id="skill-visibility">
+              <Select disabled={true} value={skill.visibility}>
+                <SelectTrigger
+                  aria-label="Visibility"
+                  className="fk:w-fit fk:min-w-26 fk:opacity-100!"
+                  id="skill-visibility"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent align="start">
@@ -1098,10 +1129,7 @@ function ReadOnlyCodeSkill({
                 </SelectContent>
               </Select>
               {skill.visibility === 'space' ? (
-                <Select
-                  disabled={true}
-                  value={skill.spaceId ?? ''}
-                >
+                <Select disabled={true} value={skill.spaceId ?? ''}>
                   <SelectTrigger aria-label="Space" className="fk:w-fit fk:min-w-34 fk:opacity-100!">
                     <SelectValue placeholder="Select a space" />
                   </SelectTrigger>

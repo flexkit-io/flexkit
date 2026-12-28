@@ -8,7 +8,10 @@ function isAppPage(url: string | undefined): boolean {
 }
 
 /** The microphone, for dictation: audio only, and only for the Studio itself. */
-function isMicrophoneRequest(permission: string, details: { mediaTypes?: readonly string[]; requestingUrl?: string }): boolean {
+function isMicrophoneRequest(
+  permission: string,
+  details: { mediaTypes?: readonly string[]; requestingUrl?: string }
+): boolean {
   const types = details.mediaTypes ?? [];
 
   return permission === 'media' && types.length > 0 && types.every((type) => type === 'audio');

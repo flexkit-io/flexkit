@@ -22,7 +22,10 @@ const SETTLED_LABELS: { [status in Exclude<UserQuestionData['status'], 'answered
   expired: 'Nobody answered in time.',
 };
 
-export type AnswerQuestion = (_questionId: string, _response: AgentChatQuestionResponse) => Promise<AgentChatQuestion | null>;
+export type AnswerQuestion = (
+  _questionId: string,
+  _response: AgentChatQuestionResponse
+) => Promise<AgentChatQuestion | null>;
 
 function OptionButton({
   description,
@@ -108,7 +111,9 @@ function SettledQuestion({ data }: { data: UserQuestionData }): JSX.Element {
   if (data.status === 'answered' && data.message !== undefined) {
     return (
       <div className="fk:space-y-1">
-        <p className="fk:text-xs fk:text-muted-foreground">{data.questions.map((question) => question.question).join(' · ')}</p>
+        <p className="fk:text-xs fk:text-muted-foreground">
+          {data.questions.map((question) => question.question).join(' · ')}
+        </p>
         <p className="fk:text-sm">
           You replied: <span className="fk:whitespace-pre-wrap">“{data.message}”</span>
         </p>
@@ -119,7 +124,9 @@ function SettledQuestion({ data }: { data: UserQuestionData }): JSX.Element {
   if (data.status !== 'answered') {
     return (
       <div className="fk:space-y-1">
-        <p className="fk:text-xs fk:text-muted-foreground">{data.questions.map((question) => question.question).join(' · ')}</p>
+        <p className="fk:text-xs fk:text-muted-foreground">
+          {data.questions.map((question) => question.question).join(' · ')}
+        </p>
         <p className="fk:text-sm fk:text-muted-foreground">{SETTLED_LABELS[data.status]}</p>
       </div>
     );
@@ -199,7 +206,9 @@ export function QuestionCard({ answer, data }: { answer?: AnswerQuestion; data: 
           disabled={submitting !== null}
           draft={drafts[index] ?? { other: '', selected: [] }}
           key={index}
-          onChange={(draft) => setDrafts((current) => current.map((item, itemIndex) => (itemIndex === index ? draft : item)))}
+          onChange={(draft) =>
+            setDrafts((current) => current.map((item, itemIndex) => (itemIndex === index ? draft : item)))
+          }
           question={question}
         />
       ))}

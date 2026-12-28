@@ -55,7 +55,13 @@ function splitModelId(value: string): { gatewayModelId: string; rawEffort: strin
     return { gatewayModelId: value, rawEffort: null };
   }
 
-  return { gatewayModelId: value.slice(0, separator), rawEffort: value.slice(separator + 1).trim().toLowerCase() };
+  return {
+    gatewayModelId: value.slice(0, separator),
+    rawEffort: value
+      .slice(separator + 1)
+      .trim()
+      .toLowerCase(),
+  };
 }
 
 /** Effort the model accepts: the given one when supported, else its default. */
@@ -80,7 +86,10 @@ export function getEffortOptions(model: AutomationModel | undefined): { label: s
  * unsupported effort gets the model's default effort; an exact match on a
  * legacy id (older API without gateway ids) keeps that id as the key.
  */
-export function parseModelSelection(value: string | null | undefined, models: AutomationModel[]): ModelSelection | null {
+export function parseModelSelection(
+  value: string | null | undefined,
+  models: AutomationModel[]
+): ModelSelection | null {
   const trimmed = value?.trim();
 
   if (!trimmed) {

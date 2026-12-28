@@ -34,7 +34,9 @@ export function toggleQuestionOption(question: UserQuestionItem, draft: Question
 
   return {
     ...draft,
-    selected: draft.selected.includes(label) ? draft.selected.filter((item) => item !== label) : [...draft.selected, label],
+    selected: draft.selected.includes(label)
+      ? draft.selected.filter((item) => item !== label)
+      : [...draft.selected, label],
   };
 }
 

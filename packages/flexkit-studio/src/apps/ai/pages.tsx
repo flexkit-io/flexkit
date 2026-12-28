@@ -212,7 +212,11 @@ function getTriggerSummary(automation: Automation): string {
     }
 
     if (trigger.type === 'job') {
-      return trigger.job === 'schema_deploy' ? 'After a deployment' : trigger.job === 'automation_run' ? 'After another automation' : 'After a bulk action';
+      return trigger.job === 'schema_deploy'
+        ? 'After a deployment'
+        : trigger.job === 'automation_run'
+          ? 'After another automation'
+          : 'After a bulk action';
     }
 
     if (trigger.type === 'poll') {
@@ -1277,9 +1281,7 @@ export function ApprovalsPage(): JSX.Element {
         </Tooltip>
         <Tabs value={statusFilter} onValueChange={handleStatusFilterChange}>
           <TabsList>
-            <TabsTrigger value="pending">
-              Pending{pendingCount > 0 ? ` (${pendingCount.toString()})` : ''}
-            </TabsTrigger>
+            <TabsTrigger value="pending">Pending{pendingCount > 0 ? ` (${pendingCount.toString()})` : ''}</TabsTrigger>
             <TabsTrigger value="all">All</TabsTrigger>
           </TabsList>
         </Tabs>
@@ -1378,7 +1380,9 @@ function NotificationPermissionBanner(): JSX.Element | null {
   return (
     <div className="fk:mb-3 fk:flex fk:items-center fk:gap-3 fk:rounded-md fk:border fk:p-3 fk:text-sm fk:corner-squircle">
       <BellIcon className="fk:size-4 fk:shrink-0 fk:text-muted-foreground" />
-      <span className="fk:flex-1">Get a desktop notification when something needs you while Studio is in the background.</span>
+      <span className="fk:flex-1">
+        Get a desktop notification when something needs you while Studio is in the background.
+      </span>
       <Button
         size="sm"
         variant="outline"
@@ -1414,7 +1418,13 @@ export function ActivityPage(): JSX.Element {
 
     return paths(projectId).activity({ filter, limit: ACTIVITY_PAGE_SIZE, offset: pageIndex * ACTIVITY_PAGE_SIZE });
   };
-  const { data: pages, isLoading, mutate, setSize, size } = useSWRInfinite<ActivityItemsPage>(getActivityKey, fetcher, {
+  const {
+    data: pages,
+    isLoading,
+    mutate,
+    setSize,
+    size,
+  } = useSWRInfinite<ActivityItemsPage>(getActivityKey, fetcher, {
     refreshInterval: 30_000,
   });
   const items = useMemo(() => pages?.flatMap((page) => page.items) ?? [], [pages]);
@@ -1484,7 +1494,9 @@ export function ActivityPage(): JSX.Element {
           {isLoading ? (
             <RunsTableSkeleton />
           ) : items.length === 0 ? (
-            <PageMessage>{filter === 'needs_action' ? 'Nothing needs your attention.' : 'No activity yet.'}</PageMessage>
+            <PageMessage>
+              {filter === 'needs_action' ? 'Nothing needs your attention.' : 'No activity yet.'}
+            </PageMessage>
           ) : (
             <Table>
               <TableBody>
@@ -1521,7 +1533,10 @@ export function ActivityPage(): JSX.Element {
                       </TableCell>
                       <TableCell className="fk:whitespace-nowrap" onClick={(event) => event.stopPropagation()}>
                         {sourcePath && sourceLabel ? (
-                          <Link className="fk:text-xs fk:text-muted-foreground hover:fk:underline" to={`../${sourcePath}`}>
+                          <Link
+                            className="fk:text-xs fk:text-muted-foreground hover:fk:underline"
+                            to={`../${sourcePath}`}
+                          >
                             {sourceLabel}
                           </Link>
                         ) : null}
@@ -1530,7 +1545,12 @@ export function ActivityPage(): JSX.Element {
                         {isOpen ? null : (
                           <Tooltip>
                             <TooltipTrigger asChild>
-                              <Button aria-label="Dismiss" size="icon" variant="ghost" onClick={() => handleDismiss(item)}>
+                              <Button
+                                aria-label="Dismiss"
+                                size="icon"
+                                variant="ghost"
+                                onClick={() => handleDismiss(item)}
+                              >
                                 <XIcon className="fk:size-4" />
                               </Button>
                             </TooltipTrigger>
@@ -1544,7 +1564,9 @@ export function ActivityPage(): JSX.Element {
               </TableBody>
             </Table>
           )}
-          {hasMore && !isLoadingMore ? <InfiniteScrollSentinel onVisible={() => void setSize((current) => current + 1)} /> : null}
+          {hasMore && !isLoadingMore ? (
+            <InfiniteScrollSentinel onVisible={() => void setSize((current) => current + 1)} />
+          ) : null}
           {isLoadingMore ? (
             <div className="fk:flex fk:items-center fk:justify-center fk:gap-2 fk:py-4 fk:text-sm fk:text-muted-foreground">
               <LoaderCircle className="fk:size-4 fk:animate-spin" />

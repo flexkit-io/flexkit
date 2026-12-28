@@ -3,7 +3,11 @@ import { useId, useState } from 'react';
 import { Settings2Icon } from 'lucide-react';
 import { Button, Popover, PopoverContent, PopoverTrigger, Switch, toast } from '../../ui';
 import { useConfig } from '../../core/config/config-context';
-import { saveNotificationPreferences, useNotificationPreferences, type NotificationPreferences } from './notification-settings';
+import {
+  saveNotificationPreferences,
+  useNotificationPreferences,
+  type NotificationPreferences,
+} from './notification-settings';
 import type { ActivityItemKind } from './types';
 
 const DESKTOP_KINDS: { kind: ActivityItemKind; label: string }[] = [

@@ -57,7 +57,13 @@ export function ActivityNavButton({ projectId }: { projectId: string }): JSX.Ele
     <TooltipProvider>
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button asChild aria-label={label} className="fk:relative fk:h-8 fk:w-8 fk:rounded-full" size="icon" variant="ghost">
+          <Button
+            asChild
+            aria-label={label}
+            className="fk:relative fk:h-8 fk:w-8 fk:rounded-full"
+            size="icon"
+            variant="ghost"
+          >
             <Link to={`/${projectId}/ai/activity`}>
               <BellIcon className="fk:size-4" />
               {needsAction > 0 ? (

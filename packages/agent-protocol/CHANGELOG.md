@@ -1,5 +1,11 @@
 # @flexkit/agent-protocol
 
+## 0.4.2
+
+### Patch Changes
+
+- 3fc99fd: `AgentChatMessage` has a new optional `modelId`: the model, or the local agent, that wrote a reply. Older API responses leave it out.
+
 ## 0.4.1
 
 ### Patch Changes

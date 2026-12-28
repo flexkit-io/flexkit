@@ -1,6 +1,16 @@
 import type { JSX } from 'react';
 import { useState } from 'react';
-import { BellIcon, BotIcon, PlugIcon, HistoryIcon, InboxIcon, SearchIcon, SquarePenIcon, XIcon } from 'lucide-react';
+import {
+  BellIcon,
+  BotIcon,
+  PlugIcon,
+  HistoryIcon,
+  InboxIcon,
+  LaptopIcon,
+  SearchIcon,
+  SquarePenIcon,
+  XIcon,
+} from 'lucide-react';
 import { NavLink, useLocation } from 'react-router-dom';
 import useSWR from 'swr';
 import { useConfig } from '../../core/config/config-context';
@@ -19,6 +29,7 @@ import {
 import { fetcher, paths } from './api';
 import { useActivitySummary } from './activity-nav-button';
 import { AgentChatsSection, useDebouncedValue } from './agent/chat-list';
+import { hasLocalAgents } from './local-agents/api';
 import type { AutomationApprovals } from './types';
 
 const SEARCH_DEBOUNCE_MS = 300;
@@ -80,6 +91,7 @@ export function AutomationsSidebar(): JSX.Element {
   const isPlugins =
     pathname.includes('/ai/plugins') || pathname.includes('/ai/skills') || pathname.includes('/ai/templates');
   const isAutomations = pathname.includes('/ai/automations');
+  const isLocalAgents = pathname.endsWith('/ai/local-agents');
   const [query, setQuery] = useState('');
   const debouncedQuery = useDebouncedValue(query.trim(), SEARCH_DEBOUNCE_MS);
 
@@ -159,6 +171,17 @@ export function AutomationsSidebar(): JSX.Element {
                 </NavLinkCompat>
               </SidebarMenuButton>
             </SidebarMenuItem>
+            {/* Only a desktop app that runs local agents has this page. */}
+            {hasLocalAgents() ? (
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isLocalAgents} tooltip="Local agents">
+                  <NavLinkCompat to="local-agents">
+                    <LaptopIcon className="fk:size-4" />
+                    <span>Local agents</span>
+                  </NavLinkCompat>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            ) : null}
           </SidebarMenu>
         </SidebarGroup>
         <SidebarGroup className="fk:mt-4 fk:group-data-[collapsible=icon]:hidden">

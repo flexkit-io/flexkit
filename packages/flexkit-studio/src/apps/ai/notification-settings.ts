@@ -45,7 +45,9 @@ export function useNotificationPreferences(): {
   };
 }
 
-export function saveNotificationPreferences(preferences: NotificationPreferences): Promise<{ preferences: NotificationPreferences }> {
+export function saveNotificationPreferences(
+  preferences: NotificationPreferences
+): Promise<{ preferences: NotificationPreferences }> {
   return userRequest(userApiPaths.notificationPreferences, { body: JSON.stringify(preferences), method: 'PUT' });
 }
 

@@ -70,7 +70,8 @@ export function getDeliveredMidTurnMessageIds(messages: AgentChatMessage[]): Set
     }
 
     for (const part of message.parts) {
-      const messageId = part.type === 'data-mid-turn-message' ? (part.data as { messageId?: unknown } | undefined)?.messageId : null;
+      const messageId =
+        part.type === 'data-mid-turn-message' ? (part.data as { messageId?: unknown } | undefined)?.messageId : null;
 
       if (typeof messageId === 'string') {
         ids.add(messageId);
@@ -87,8 +88,9 @@ export function getDeliveredMidTurnMessageIds(messages: AgentChatMessage[]): Set
  */
 export function getNextQueuedMessage(messages: AgentChatMessage[]): AgentChatMessage | null {
   return (
-    messages.find((message) => message.role === 'user' && message.status === 'queued' && message.kind !== 'monitor_event') ??
-    null
+    messages.find(
+      (message) => message.role === 'user' && message.status === 'queued' && message.kind !== 'monitor_event'
+    ) ?? null
   );
 }
 

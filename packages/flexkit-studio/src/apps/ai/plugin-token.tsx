@@ -459,12 +459,17 @@ function PluginCredentialsDialog({ request: current }: { request: CredentialsReq
     try {
       await current.submit(
         method ?? undefined,
-        Object.fromEntries(fields.map((field) => [field.key, values[field.key]?.trim() ?? '']).filter(([, value]) => value))
+        Object.fromEntries(
+          fields.map((field) => [field.key, values[field.key]?.trim() ?? '']).filter(([, value]) => value)
+        )
       );
       setValues({});
       current.settle(true);
     } catch (failure) {
-      setError({ field: null, message: failure instanceof Error ? failure.message : `${name} could not be connected.` });
+      setError({
+        field: null,
+        message: failure instanceof Error ? failure.message : `${name} could not be connected.`,
+      });
     } finally {
       setSaving(false);
     }

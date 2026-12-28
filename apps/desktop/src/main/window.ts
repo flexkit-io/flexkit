@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { app, autoUpdater, BrowserWindow, nativeTheme, shell } from 'electron';
 import windowStateKeeper from 'electron-window-state';
-import { APP_ORIGIN, DOMAIN_ARGUMENT, VERSION_ARGUMENT } from './constants';
+import { APP_ORIGIN, DOMAIN_ARGUMENT, LOCAL_AGENTS_ARGUMENT, VERSION_ARGUMENT } from './constants';
 
 const DARK_BACKGROUND = '#020817';
 const LIGHT_BACKGROUND = '#ffffff';
@@ -44,6 +44,8 @@ export interface StudioWindowOptions {
   version: string;
   /** Last word on a URL about to open in the system browser (adds the login nonce). */
   prepareExternalUrl?: (url: string) => string;
+  /** Local agents are on: the preload adds `localAgents` to the bridge. */
+  localAgents?: boolean;
 }
 
 /**
@@ -52,7 +54,11 @@ export interface StudioWindowOptions {
  * elsewhere the native frame stays. Links leave for the system browser, and
  * popups (plugin OAuth) open as child windows.
  */
-export function createStudioWindow({ version, prepareExternalUrl = (url) => url }: StudioWindowOptions): BrowserWindow {
+export function createStudioWindow({
+  version,
+  prepareExternalUrl = (url) => url,
+  localAgents = false,
+}: StudioWindowOptions): BrowserWindow {
   const state = windowStateKeeper({ defaultWidth: 1440, defaultHeight: 900 });
   const window = new BrowserWindow({
     x: state.x,
@@ -64,10 +70,16 @@ export function createStudioWindow({ version, prepareExternalUrl = (url) => url 
     show: false,
     title: 'Flexkit Studio',
     backgroundColor: nativeTheme.shouldUseDarkColors ? DARK_BACKGROUND : LIGHT_BACKGROUND,
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 22 } } : {}),
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 22 } }
+      : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      additionalArguments: [`${VERSION_ARGUMENT}${version}`, `${DOMAIN_ARGUMENT}${__FLEXKIT_DOMAIN__}`],
+      additionalArguments: [
+        `${VERSION_ARGUMENT}${version}`,
+        `${DOMAIN_ARGUMENT}${__FLEXKIT_DOMAIN__}`,
+        ...(localAgents ? [LOCAL_AGENTS_ARGUMENT] : []),
+      ],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

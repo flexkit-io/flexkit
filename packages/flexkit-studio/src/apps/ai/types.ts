@@ -181,6 +181,13 @@ export interface AutomationModel {
   id: string;
   kind?: 'auto' | 'model';
   name: string;
+  /**
+   * The model picker's group for this model, when it is not the lab in its
+   * gateway id: a local agent's models are grouped under the agent.
+   */
+  group?: string;
+  /** The name inside its group, when `name` already says the group. */
+  shortName?: string;
 }
 
 export interface ProjectSpace {

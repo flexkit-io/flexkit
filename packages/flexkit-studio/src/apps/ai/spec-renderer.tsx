@@ -303,7 +303,10 @@ const Progress: ComponentRenderer<ProgressProps> = ({ element }) => {
         </div>
       )}
       <div className="fk:h-2 fk:w-full fk:overflow-hidden fk:rounded-full fk:bg-secondary fk:corner-squircle">
-        <div className="fk:h-full fk:rounded-full fk:bg-primary fk:corner-squircle" style={{ width: `${percent.toString()}%` }} />
+        <div
+          className="fk:h-full fk:rounded-full fk:bg-primary fk:corner-squircle"
+          style={{ width: `${percent.toString()}%` }}
+        />
       </div>
     </div>
   );

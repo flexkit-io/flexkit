@@ -30,7 +30,7 @@ import {
   toast,
   Tooltip,
   TooltipContent,
-  TooltipTrigger
+  TooltipTrigger,
 } from '../../ui';
 import {
   ArrowLeft,
@@ -130,14 +130,20 @@ function scopePermitted(plugin: MarketplacePlugin, canManage: boolean, scope: Pl
 function scopeConnections(plugin: MarketplacePlugin, scope: PluginScope): PluginConnection[] {
   return plugin.connections
     .filter((connection) => connection.scope === scope)
-    .sort((left, right) => Number(right.isPrimary) - Number(left.isPrimary) || left.createdAt.localeCompare(right.createdAt));
+    .sort(
+      (left, right) => Number(right.isPrimary) - Number(left.isPrimary) || left.createdAt.localeCompare(right.createdAt)
+    );
 }
 
 /** Mirrors chat: the personal primary account wins over the project primary. */
 function primaryToolConnection(plugin: MarketplacePlugin): PluginConnection | null {
   const primaries = plugin.connections.filter((connection) => connection.isPrimary && isUsableConnection(connection));
 
-  return primaries.find((connection) => connection.scope === 'personal') ?? primaries.find((connection) => connection.scope === 'project') ?? null;
+  return (
+    primaries.find((connection) => connection.scope === 'personal') ??
+    primaries.find((connection) => connection.scope === 'project') ??
+    null
+  );
 }
 
 /** Connect button; asks for the scope when the plugin supports both project and personal accounts. */
@@ -145,7 +151,7 @@ export function PluginConnectControl({
   busy,
   canManage,
   plugin,
-  onConnect
+  onConnect,
 }: {
   busy: boolean;
   canManage: boolean;
@@ -395,7 +401,9 @@ function PluginRow({ onOpen, plugin }: { onOpen: () => void; plugin: Marketplace
   const connected = isConnected(plugin);
   const needsReconnect = plugin.connections.filter((connection) => connection.status === 'needs_auth').length;
   const reconnectLabel =
-    needsReconnect === 1 ? 'An account needs to be reconnected' : `${needsReconnect.toString()} accounts need to be reconnected`;
+    needsReconnect === 1
+      ? 'An account needs to be reconnected'
+      : `${needsReconnect.toString()} accounts need to be reconnected`;
 
   return (
     <button
@@ -492,73 +500,73 @@ function PluginCatalog({ installedOnly = false }: { installedOnly?: boolean }): 
     <main className="fk:flex fk:min-h-0 fk:flex-1 fk:flex-col">
       <CatalogHeader />
       <ScrollArea className="fk:h-0 fk:min-h-0 fk:flex-1">
-      <div className="fk:mx-auto fk:flex fk:w-full fk:max-w-4xl fk:flex-col fk:gap-8 fk:py-6 fk:pl-4 fk:pr-6">
-        <div>
-          <h2 className="fk:text-2xl fk:font-semibold">Plugins</h2>
-          <p className="fk:mt-2 fk:text-muted-foreground">
-            Connect the tools you use and add skills to your workflows.
-          </p>
-        </div>
-        <div className="fk:flex fk:flex-wrap fk:items-center fk:gap-3">
-          <Input
-            aria-label="Search plugins"
-            className="fk:mr-auto fk:w-full fk:max-w-xs"
-            placeholder="Search plugins…"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          {!installedOnly && isLoading ? (
-            <div className="fk:flex fk:items-center fk:gap-3">
-              <div className="fk:flex fk:-space-x-2">
-                {['installed-a', 'installed-b', 'installed-c'].map((id) => (
-                  <Skeleton className="fk:size-8 fk:rounded-md fk:ring-2 fk:ring-background" key={id} />
-                ))}
+        <div className="fk:mx-auto fk:flex fk:w-full fk:max-w-4xl fk:flex-col fk:gap-8 fk:py-6 fk:pl-4 fk:pr-6">
+          <div>
+            <h2 className="fk:text-2xl fk:font-semibold">Plugins</h2>
+            <p className="fk:mt-2 fk:text-muted-foreground">
+              Connect the tools you use and add skills to your workflows.
+            </p>
+          </div>
+          <div className="fk:flex fk:flex-wrap fk:items-center fk:gap-3">
+            <Input
+              aria-label="Search plugins"
+              className="fk:mr-auto fk:w-full fk:max-w-xs"
+              placeholder="Search plugins…"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+            {!installedOnly && isLoading ? (
+              <div className="fk:flex fk:items-center fk:gap-3">
+                <div className="fk:flex fk:-space-x-2">
+                  {['installed-a', 'installed-b', 'installed-c'].map((id) => (
+                    <Skeleton className="fk:size-8 fk:rounded-md fk:ring-2 fk:ring-background" key={id} />
+                  ))}
+                </div>
+                <Skeleton className="fk:h-4 fk:w-20" />
               </div>
-              <Skeleton className="fk:h-4 fk:w-20" />
-            </div>
+            ) : null}
+            {!installedOnly && !isLoading && connectedPlugins.length > 0 ? (
+              <AvatarGroup>
+                {connectedPlugins.slice(0, 9).map((plugin) => (
+                  <Avatar className="fk:rounded-md" key={plugin.id}>
+                    <AvatarImage src={plugin.logoUrl} alt="" />
+                    <AvatarFallback>{plugin.name.charAt(0)}</AvatarFallback>
+                  </Avatar>
+                ))}
+              </AvatarGroup>
+            ) : null}
+            {installedOnly ? (
+              <Link
+                to={aiSectionPath(pathname, 'plugins')}
+                className="fk:inline-flex fk:items-center fk:gap-1 fk:text-sm fk:text-muted-foreground fk:hover:text-foreground"
+              >
+                <ChevronLeft className="fk:size-4" />
+                Show all
+              </Link>
+            ) : null}
+            {!installedOnly && !isLoading ? (
+              <Link
+                to={aiSectionPath(pathname, 'plugins/installed')}
+                className="fk:inline-flex fk:items-center fk:gap-1 fk:text-sm fk:text-muted-foreground fk:hover:text-foreground"
+              >
+                {connectedPlugins.length} installed
+                <ChevronRight className="fk:size-4" />
+              </Link>
+            ) : null}
+          </div>
+          {error ? (
+            <Alert variant="destructive">
+              <AlertDescription>Unable to load plugins. Please try again.</AlertDescription>
+            </Alert>
           ) : null}
-          {!installedOnly && !isLoading && connectedPlugins.length > 0 ? (
-            <AvatarGroup>
-              {connectedPlugins.slice(0, 9).map((plugin) => (
-                <Avatar className="fk:rounded-md" key={plugin.id}>
-                  <AvatarImage src={plugin.logoUrl} alt="" />
-                  <AvatarFallback>{plugin.name.charAt(0)}</AvatarFallback>
-                </Avatar>
-              ))}
-            </AvatarGroup>
+          {isLoading ? <PluginListSkeleton grouped={!installedOnly} /> : null}
+          {!isLoading && !error && plugins.length === 0 ? (
+            <Alert>
+              <AlertDescription>{emptyMessage}</AlertDescription>
+            </Alert>
           ) : null}
-          {installedOnly ? (
-            <Link
-              to={aiSectionPath(pathname, 'plugins')}
-              className="fk:inline-flex fk:items-center fk:gap-1 fk:text-sm fk:text-muted-foreground fk:hover:text-foreground"
-            >
-              <ChevronLeft className="fk:size-4" />
-              Show all
-            </Link>
-          ) : null}
-          {!installedOnly && !isLoading ? (
-            <Link
-              to={aiSectionPath(pathname, 'plugins/installed')}
-              className="fk:inline-flex fk:items-center fk:gap-1 fk:text-sm fk:text-muted-foreground fk:hover:text-foreground"
-            >
-              {connectedPlugins.length} installed
-              <ChevronRight className="fk:size-4" />
-            </Link>
-          ) : null}
+          {list}
         </div>
-        {error ? (
-          <Alert variant="destructive">
-            <AlertDescription>Unable to load plugins. Please try again.</AlertDescription>
-          </Alert>
-        ) : null}
-        {isLoading ? <PluginListSkeleton grouped={!installedOnly} /> : null}
-        {!isLoading && !error && plugins.length === 0 ? (
-          <Alert>
-            <AlertDescription>{emptyMessage}</AlertDescription>
-          </Alert>
-        ) : null}
-        {list}
-      </div>
       </ScrollArea>
     </main>
   );
@@ -712,7 +720,13 @@ function ConnectionRow({
           <Button aria-label="Save name" disabled={busy} size="icon" type="submit" variant="ghost">
             <CheckIcon />
           </Button>
-          <Button aria-label="Cancel rename" size="icon" type="button" variant="ghost" onClick={() => setEditing(false)}>
+          <Button
+            aria-label="Cancel rename"
+            size="icon"
+            type="button"
+            variant="ghost"
+            onClick={() => setEditing(false)}
+          >
             <XIcon />
           </Button>
         </form>
@@ -921,19 +935,22 @@ export function PluginDetailPage(): JSX.Element {
           </Button>
         </div>
         <ScrollArea className="fk:h-0 fk:min-h-0 fk:flex-1">
-        <div aria-busy="true" className="fk:mx-auto fk:flex fk:w-full fk:max-w-4xl fk:flex-col fk:gap-8 fk:py-6 fk:pl-4 fk:pr-6">
-          <span className="fk:sr-only">Loading plugin</span>
-          <section className="fk:flex fk:flex-col fk:gap-3">
-            <div className="fk:flex fk:items-center fk:gap-4">
-              <Skeleton className="fk:size-14 fk:shrink-0 fk:rounded-lg" />
-              <Skeleton className="fk:h-7 fk:w-40" />
-              <Skeleton className="fk:ml-auto fk:h-9 fk:w-28" />
-            </div>
-            <Skeleton className="fk:h-4 fk:w-full" />
-            <Skeleton className="fk:h-4 fk:w-2/3" />
-            <Skeleton className="fk:h-6 fk:w-24 fk:rounded-full" />
-          </section>
-        </div>
+          <div
+            aria-busy="true"
+            className="fk:mx-auto fk:flex fk:w-full fk:max-w-4xl fk:flex-col fk:gap-8 fk:py-6 fk:pl-4 fk:pr-6"
+          >
+            <span className="fk:sr-only">Loading plugin</span>
+            <section className="fk:flex fk:flex-col fk:gap-3">
+              <div className="fk:flex fk:items-center fk:gap-4">
+                <Skeleton className="fk:size-14 fk:shrink-0 fk:rounded-lg" />
+                <Skeleton className="fk:h-7 fk:w-40" />
+                <Skeleton className="fk:ml-auto fk:h-9 fk:w-28" />
+              </div>
+              <Skeleton className="fk:h-4 fk:w-full" />
+              <Skeleton className="fk:h-4 fk:w-2/3" />
+              <Skeleton className="fk:h-6 fk:w-24 fk:rounded-full" />
+            </section>
+          </div>
         </ScrollArea>
       </main>
     );
@@ -969,155 +986,155 @@ export function PluginDetailPage(): JSX.Element {
         </Button>
       </div>
       <ScrollArea className="fk:h-0 fk:min-h-0 fk:flex-1">
-      <div className="fk:mx-auto fk:flex fk:w-full fk:max-w-4xl fk:flex-col fk:gap-8 fk:py-6 fk:pl-4 fk:pr-6">
-        <section className="fk:flex fk:flex-col fk:gap-3">
-          <div className="fk:flex fk:flex-wrap fk:items-center fk:gap-4">
-            <PluginLogo className="fk:size-14 fk:rounded-lg" src={plugin.logoUrl} />
-            <div className="fk:flex fk:min-w-0 fk:flex-col fk:gap-0.5">
-              <h1 className="fk:text-xl fk:font-semibold">{plugin.name}</h1>
-              {sourceUrl ? (
-                <a
-                  href={sourceUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="fk:inline-flex fk:w-fit fk:items-center fk:gap-1 fk:text-sm fk:hover:underline fk:text-muted-foreground"
+        <div className="fk:mx-auto fk:flex fk:w-full fk:max-w-4xl fk:flex-col fk:gap-8 fk:py-6 fk:pl-4 fk:pr-6">
+          <section className="fk:flex fk:flex-col fk:gap-3">
+            <div className="fk:flex fk:flex-wrap fk:items-center fk:gap-4">
+              <PluginLogo className="fk:size-14 fk:rounded-lg" src={plugin.logoUrl} />
+              <div className="fk:flex fk:min-w-0 fk:flex-col fk:gap-0.5">
+                <h1 className="fk:text-xl fk:font-semibold">{plugin.name}</h1>
+                {sourceUrl ? (
+                  <a
+                    href={sourceUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="fk:inline-flex fk:w-fit fk:items-center fk:gap-1 fk:text-sm fk:hover:underline fk:text-muted-foreground"
+                  >
+                    View source
+                    <ExternalLink className="fk:size-3" />
+                  </a>
+                ) : null}
+              </div>
+              <div className="fk:ml-auto fk:flex fk:shrink-0 fk:flex-wrap fk:items-center fk:justify-end fk:gap-2">
+                {isConnected(plugin) ? null : (
+                  <PluginConnectControl
+                    busy={busy}
+                    canManage={data.canManage}
+                    plugin={plugin}
+                    onConnect={(scope) => void perform(() => connectPlugin(api, plugin, scope))}
+                  />
+                )}
+              </div>
+            </div>
+            <p className="fk:text-muted-foreground">{plugin.description}</p>
+            <div className="fk:flex fk:flex-wrap fk:items-center fk:gap-3">
+              <Badge
+                className={`fk:border-0 fk:text-[0.625rem] fk:leading-4.5 fk:font-normal fk:py-0 fk:px-2 ${scopeColorClassname(plugin.scopes)}`}
+                variant="default"
+              >
+                {scopeLabel(plugin.scopes)}
+              </Badge>
+            </div>
+            {plugin.scopes.map((scope) => {
+              const permitted = scope === 'personal' ? plugin.allowPersonal : data.canManage;
+
+              if (permitted) {
+                return null;
+              }
+
+              const message =
+                scope === 'project'
+                  ? 'Ask an owner or developer to connect.'
+                  : 'Personal connections are disabled by project policy.';
+
+              return (
+                <p className="fk:text-sm fk:text-muted-foreground" key={scope}>
+                  {message}
+                </p>
+              );
+            })}
+          </section>
+          {plugin.setupNotice && !isConnected(plugin) ? <PluginSetupNotice notice={plugin.setupNotice} /> : null}
+          {!plugin.enabled ? (
+            <Alert>
+              <AlertDescription>This plugin is disabled by project policy.</AlertDescription>
+            </Alert>
+          ) : null}
+          {isConnected(plugin) ? (
+            <ConnectedAccounts
+              actions={connectionActions}
+              busy={busy}
+              canManage={data.canManage}
+              plugin={plugin}
+              onConnect={(scope) => void perform(() => connectPlugin(api, plugin, scope))}
+            />
+          ) : null}
+          {plugin.id === 'slack' && data.canManage && isConnected(plugin) ? (
+            <SlackAgentSection
+              api={api}
+              base={base}
+              connectionsKey={plugin.connections.map((connection) => `${connection.id}:${connection.status}`).join(',')}
+            />
+          ) : null}
+          <section className="fk:flex fk:flex-col fk:gap-3">
+            <div className="fk:flex fk:items-center fk:gap-3">
+              <h2 className="fk:text-xl fk:font-semibold">Included tools</h2>
+              {plugin.capabilities.agentTools && toolConnection ? (
+                <Button
+                  className="fk:ml-auto"
+                  disabled={busy}
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    void perform(async () => {
+                      await api.refreshPluginTools(toolConnection.id);
+                      await revalidateKey(`${base}/plugin-connections/${toolConnection.id}/tools`);
+                    })
+                  }
                 >
-                  View source
-                  <ExternalLink className="fk:size-3" />
-                </a>
+                  <RefreshCw />
+                  Refresh
+                </Button>
               ) : null}
             </div>
-            <div className="fk:ml-auto fk:flex fk:shrink-0 fk:flex-wrap fk:items-center fk:justify-end fk:gap-2">
-              {isConnected(plugin) ? null : (
-                <PluginConnectControl
-                  busy={busy}
-                  canManage={data.canManage}
-                  plugin={plugin}
-                  onConnect={(scope) => void perform(() => connectPlugin(api, plugin, scope))}
-                />
-              )}
-            </div>
-          </div>
-          <p className="fk:text-muted-foreground">{plugin.description}</p>
-          <div className="fk:flex fk:flex-wrap fk:items-center fk:gap-3">
-            <Badge
-              className={`fk:border-0 fk:text-[0.625rem] fk:leading-4.5 fk:font-normal fk:py-0 fk:px-2 ${scopeColorClassname(plugin.scopes)}`}
-              variant="default"
-            >
-              {scopeLabel(plugin.scopes)}
-            </Badge>
-          </div>
-          {plugin.scopes.map((scope) => {
-            const permitted = scope === 'personal' ? plugin.allowPersonal : data.canManage;
-
-            if (permitted) {
-              return null;
-            }
-
-            const message =
-              scope === 'project'
-                ? 'Ask an owner or developer to connect.'
-                : 'Personal connections are disabled by project policy.';
-
-            return (
-              <p className="fk:text-sm fk:text-muted-foreground" key={scope}>
-                {message}
+            {plugin.capabilities.automationDelivery ? (
+              <p className="fk:text-sm fk:text-muted-foreground">
+                Automation delivery to selected channels. This plugin does not expose MCP messaging tools.
               </p>
-            );
-          })}
-        </section>
-        {plugin.setupNotice && !isConnected(plugin) ? <PluginSetupNotice notice={plugin.setupNotice} /> : null}
-        {!plugin.enabled ? (
-          <Alert>
-            <AlertDescription>This plugin is disabled by project policy.</AlertDescription>
-          </Alert>
-        ) : null}
-        {isConnected(plugin) ? (
-          <ConnectedAccounts
-            actions={connectionActions}
-            busy={busy}
-            canManage={data.canManage}
-            plugin={plugin}
-            onConnect={(scope) => void perform(() => connectPlugin(api, plugin, scope))}
-          />
-        ) : null}
-        {plugin.id === 'slack' && data.canManage && isConnected(plugin) ? (
-          <SlackAgentSection
-            api={api}
-            base={base}
-            connectionsKey={plugin.connections.map((connection) => `${connection.id}:${connection.status}`).join(',')}
-          />
-        ) : null}
-        <section className="fk:flex fk:flex-col fk:gap-3">
-          <div className="fk:flex fk:items-center fk:gap-3">
-            <h2 className="fk:text-xl fk:font-semibold">Included tools</h2>
-            {plugin.capabilities.agentTools && toolConnection ? (
-              <Button
-                className="fk:ml-auto"
-                disabled={busy}
-                size="sm"
-                variant="ghost"
-                onClick={() =>
-                  void perform(async () => {
-                    await api.refreshPluginTools(toolConnection.id);
-                    await revalidateKey(`${base}/plugin-connections/${toolConnection.id}/tools`);
-                  })
-                }
-              >
-                <RefreshCw />
-                Refresh
-              </Button>
             ) : null}
-          </div>
-          {plugin.capabilities.automationDelivery ? (
-            <p className="fk:text-sm fk:text-muted-foreground">
-              Automation delivery to selected channels. This plugin does not expose MCP messaging tools.
-            </p>
-          ) : null}
-          {plugin.capabilities.agentTools && !toolConnection ? (
-            <p className="fk:text-sm fk:text-muted-foreground">Connect to discover available tools.</p>
-          ) : null}
-          {plugin.capabilities.agentTools && toolConnection ? (
-            <>
-              <p className="fk:text-sm fk:text-muted-foreground">Tools · via {toolConnection.displayName}</p>
-              <ConnectionTools base={base} connectionId={toolConnection.id} key={toolConnection.id} />
-            </>
-          ) : null}
-        </section>
-        <section className="fk:flex fk:flex-col fk:gap-3">
-          <h2 className="fk:text-xl fk:font-semibold">Included skills</h2>
-          {data.skills.length === 0 ? (
-            <p className="fk:text-sm fk:text-muted-foreground">This plugin includes no skills.</p>
-          ) : (
-            data.skills.map((skill) => (
-              <div key={skill.key}>
-                <h3 className="fk:font-medium">{skill.name}</h3>
-                <p className="fk:text-sm fk:text-muted-foreground">{skill.description}</p>
-              </div>
-            ))
-          )}
-        </section>
-        <section className="fk:space-y-3">
-          <h2 className="fk:text-xl fk:font-semibold">Used by</h2>
-          {plugin.usedBy.length === 0 ? (
-            <p className="fk:text-sm fk:text-muted-foreground">No automations visible to you use this plugin yet.</p>
-          ) : (
-            <ul>
-              {plugin.usedBy.map((automation) => (
-                <li key={automation.id}>
-                  <Button
-                    className="fk:pl-0!"
-                    variant="link"
-                    onClick={() => navigate(`../../automations/${automation.id}`, { relative: 'path' })}
-                  >
-                    {automation.name}
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
+            {plugin.capabilities.agentTools && !toolConnection ? (
+              <p className="fk:text-sm fk:text-muted-foreground">Connect to discover available tools.</p>
+            ) : null}
+            {plugin.capabilities.agentTools && toolConnection ? (
+              <>
+                <p className="fk:text-sm fk:text-muted-foreground">Tools · via {toolConnection.displayName}</p>
+                <ConnectionTools base={base} connectionId={toolConnection.id} key={toolConnection.id} />
+              </>
+            ) : null}
+          </section>
+          <section className="fk:flex fk:flex-col fk:gap-3">
+            <h2 className="fk:text-xl fk:font-semibold">Included skills</h2>
+            {data.skills.length === 0 ? (
+              <p className="fk:text-sm fk:text-muted-foreground">This plugin includes no skills.</p>
+            ) : (
+              data.skills.map((skill) => (
+                <div key={skill.key}>
+                  <h3 className="fk:font-medium">{skill.name}</h3>
+                  <p className="fk:text-sm fk:text-muted-foreground">{skill.description}</p>
+                </div>
+              ))
+            )}
+          </section>
+          <section className="fk:space-y-3">
+            <h2 className="fk:text-xl fk:font-semibold">Used by</h2>
+            {plugin.usedBy.length === 0 ? (
+              <p className="fk:text-sm fk:text-muted-foreground">No automations visible to you use this plugin yet.</p>
+            ) : (
+              <ul>
+                {plugin.usedBy.map((automation) => (
+                  <li key={automation.id}>
+                    <Button
+                      className="fk:pl-0!"
+                      variant="link"
+                      onClick={() => navigate(`../../automations/${automation.id}`, { relative: 'path' })}
+                    >
+                      {automation.name}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
       </ScrollArea>
     </main>
   );

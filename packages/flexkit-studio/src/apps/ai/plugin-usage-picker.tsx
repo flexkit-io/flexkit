@@ -334,7 +334,11 @@ function PluginToolRow({
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button disabled={locked || !connection || !data} size="sm" type="button" variant="outline">
-                    {allTools ? 'All tools' : usage.selectedTools.length ? `Tools (${usage.selectedTools.length})` : 'Select tools'}
+                    {allTools
+                      ? 'All tools'
+                      : usage.selectedTools.length
+                        ? `Tools (${usage.selectedTools.length})`
+                        : 'Select tools'}
                     <ChevronDownIcon className="fk:ml-1 fk:size-4" />
                   </Button>
                 </DropdownMenuTrigger>
@@ -378,7 +382,9 @@ function PluginToolRow({
                         <span className="fk:min-w-0">
                           <span className="fk:block">{entry.name}</span>
                           {entry.description ? (
-                            <span className="fk:line-clamp-2 fk:text-xs fk:text-muted-foreground">{entry.description}</span>
+                            <span className="fk:line-clamp-2 fk:text-xs fk:text-muted-foreground">
+                              {entry.description}
+                            </span>
                           ) : null}
                         </span>
                       </DropdownMenuItem>
@@ -410,7 +416,7 @@ function PluginToolRow({
           </Button>
         </div>
       </div>
-      <Separator/>
+      <Separator />
     </>
   );
 }

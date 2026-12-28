@@ -1,7 +1,14 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { IpcRendererEvent } from 'electron';
 import type { FlexkitDesktopBridge } from '@flexkit/studio';
-import { APP_ORIGIN, DOMAIN_ARGUMENT, IPC, VERSION_ARGUMENT } from '../main/constants';
+import {
+  APP_ORIGIN,
+  DOMAIN_ARGUMENT,
+  IPC,
+  LOCAL_AGENTS_ARGUMENT,
+  LOCAL_AGENTS_PROTOCOL,
+  VERSION_ARGUMENT,
+} from '../main/constants';
 
 function argument(prefix: string, fallback: string): string {
   return process.argv.find((item) => item.startsWith(prefix))?.slice(prefix.length) ?? fallback;
@@ -9,6 +16,8 @@ function argument(prefix: string, fallback: string): string {
 
 const version = argument(VERSION_ARGUMENT, '0.0.0');
 const domain = argument(DOMAIN_ARGUMENT, 'flexkit.io');
+// The main process passes this only when it also serves the local agent routes.
+const localAgents = process.argv.includes(LOCAL_AGENTS_ARGUMENT);
 
 function subscribe<T>(channel: string, listener: (payload: T) => void): () => void {
   const handler = (_event: IpcRendererEvent, payload: T): void => {
@@ -27,6 +36,7 @@ const bridge: FlexkitDesktopBridge = {
   version,
   domain,
   loginCallback: 'flexkit://auth/callback',
+  ...(localAgents ? { localAgents: { protocol: LOCAL_AGENTS_PROTOCOL } } : {}),
   setBadgeCount: (count) => {
     ipcRenderer.send(IPC.setBadge, count);
   },

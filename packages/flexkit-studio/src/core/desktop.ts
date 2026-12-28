@@ -22,6 +22,15 @@ export interface FlexkitDesktopBridge {
   onUpdateDownloaded: (listener: (update: { version: string }) => void) => () => void;
   /** Restarts into the downloaded update. */
   installUpdate: () => void;
+  /**
+   * Present when the app can run the person's own coding agents on this
+   * computer and serves the routes for it (`/api/flexkit/<projectId>/local-agent/*`).
+   * Set by the macOS app; absent in the Windows app and in the hosted Studio.
+   */
+  localAgents?: {
+    /** Version of those routes; raised when they change incompatibly. */
+    protocol: number;
+  };
 }
 
 /** The desktop app's login callback (see `DESKTOP_LOGIN_CALLBACK` in the Electron adapter). */

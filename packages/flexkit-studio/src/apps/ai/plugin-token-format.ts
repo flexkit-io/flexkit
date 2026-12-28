@@ -26,7 +26,10 @@ export function pluginSecretFormats(plugin: ConnectablePlugin): Array<{ label: s
 }
 
 /** The fields a credentials form shows: the shared ones, then those of the chosen method. */
-export function credentialFormFields(connect: PluginCredentialsConnect, method: string | null): PluginCredentialField[] {
+export function credentialFormFields(
+  connect: PluginCredentialsConnect,
+  method: string | null
+): PluginCredentialField[] {
   const selected = connect.methods.find((item) => item.key === method);
 
   return [...connect.fields, ...(selected?.fields ?? [])];
@@ -41,9 +44,7 @@ export function initialCredentialMethod(
   connect: PluginCredentialsConnect,
   accessLevel: string | null | undefined
 ): string | null {
-  return (
-    connect.methods.find((method) => method.key === accessLevel)?.key ?? connect.methods[0]?.key ?? null
-  );
+  return connect.methods.find((method) => method.key === accessLevel)?.key ?? connect.methods[0]?.key ?? null;
 }
 
 /** Whether every required field has a value: what the Connect button waits for. */
@@ -158,5 +159,7 @@ export function accountAddressProblem(value: string): string | null {
     return 'Use the https:// address of the store.';
   }
 
-  return /^(?:https:\/\/)?[^\s/.]+(?:\.[^\s/.]+)+(?:\/\S*)?$/i.test(address) ? null : 'Enter an address like https://your-store.com.';
+  return /^(?:https:\/\/)?[^\s/.]+(?:\.[^\s/.]+)+(?:\/\S*)?$/i.test(address)
+    ? null
+    : 'Enter an address like https://your-store.com.';
 }

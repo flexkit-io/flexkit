@@ -79,6 +79,12 @@ export interface AgentChatMessage {
   id: string;
   /** May be absent from older API responses. */
   kind?: AgentChatMessageKind | null;
+  /**
+   * The model, or the local agent, that wrote a reply: a chat can change
+   * model between messages. Null on the person's own messages; absent from
+   * older API responses.
+   */
+  modelId?: string | null;
   parts: AgentChatPart[] | null;
   role: AgentChatMessageRole;
   status: AgentChatMessageStatus;
