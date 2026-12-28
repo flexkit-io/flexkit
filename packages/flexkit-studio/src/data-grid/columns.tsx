@@ -161,7 +161,8 @@ export function useGridColumnsDefinition<TData extends AttributeValue, TValue>({
         meta: {
           label: attribute.label,
         },
-        size: attribute.options?.size ?? 150,
+        // Room for a few chips.
+        size: attribute.options?.size ?? (previewType === 'list' || isTagsPreview ? 220 : 150),
       };
     })
     .filter((column) => column !== null);
