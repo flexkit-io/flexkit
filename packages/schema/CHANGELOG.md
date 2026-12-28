@@ -1,5 +1,17 @@
 # @flexkit/schema
 
+## 0.2.17
+
+### Patch Changes
+
+- 5d1000b: Number attributes can have a unit: set `options.unit` to `'cm'`, `'kg'`, `'%'`, `'hours'` or any other short text. The Studio shows it in the field and in lists of records, such as `159 cm`.
+
+  The value stays a plain number, so sorting, filtering and the API work as before, and existing number attributes can get a unit without changing their data. The unit describes the values; changing it later doesn't convert them.
+
+- 4b83bdb: A number can have a different unit on each record. Point `options.unitAttribute` at a `select` attribute of the same entity that lists the units, such as `lengthUnit` with `cm` and `in`. The Studio shows both as one field, with the unit as a dropdown, and as one column, such as `62.5 in`.
+
+  Both stay ordinary attributes in the API. Sorting and filtering compare the numbers alone, so 62.5 in comes before 100 cm; use one `options.unit` for all records if you need to compare them.
+
 ## 0.2.16
 
 ### Patch Changes

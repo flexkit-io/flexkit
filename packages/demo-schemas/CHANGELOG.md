@@ -1,5 +1,13 @@
 # demo-schemas
 
+## 0.0.21
+
+### Patch Changes
+
+- Updated dependencies [5d1000b]
+- Updated dependencies [4b83bdb]
+  - @flexkit/schema@0.2.17
+
 ## 0.0.20
 
 ### Patch Changes
