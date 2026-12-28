@@ -1,7 +1,7 @@
 import { ComponentType } from 'react';
 import type { JSX } from 'react';
 import type { CellContext, Column, ColumnDef, Row, Table } from '@tanstack/react-table';
-import type { Attribute, InputType, NumberOptions, SelectOptions } from '../core/types';
+import type { Attribute, InputType, ListOptions, NumberOptions, SelectOptions } from '../core/types';
 import type { AttributeValue } from '../graphql-client/types';
 import { useAuth } from '../auth/auth-context';
 import { filterAttributesForSpaces } from '../core/spaces';
@@ -12,7 +12,7 @@ import { Editor as EditorPreviewField } from './preview-components/editor';
 import { Asset as AssetPreviewField } from './preview-components/asset';
 import { DateTime as DateTimePreviewField } from './preview-components/datetime';
 import { Select as SelectPreviewField } from './preview-components/select';
-import { Tags as TagsPreviewField } from './preview-components/tags';
+import { List as ListPreviewField } from './preview-components/list';
 import { Rating as RatingPreviewField } from './preview-components/rating';
 import { Asset as AssetManagerAssetPreviewField } from '../apps/asset-manager/data-grid/preview-components/asset';
 import { DataTableColumnHeader } from './data-table-column-header';
@@ -23,6 +23,7 @@ const SORTABLE_INPUT_TYPES = new Set<InputType>([
   'datetime',
   'switch',
   'select',
+  'list',
 ]);
 
 type Props<TData> = {
@@ -48,6 +49,7 @@ export function useGridColumnsDefinition<TData extends AttributeValue, TValue>({
     'datetime': 'datetime',
     'editor': 'editor',
     'asset': 'asset',
+    'list': 'list',
     'number': 'text',
     'relationship': 'text',
     'select': 'select',
@@ -67,7 +69,8 @@ export function useGridColumnsDefinition<TData extends AttributeValue, TValue>({
     'switch': BooleanPrefiewField,
     'text': TextPreviewField,
     'textarea': TextPreviewField,
-    'tags': TagsPreviewField,
+    'list': ListPreviewField,
+    'tags': ListPreviewField,
     'rating': RatingPreviewField,
     // Asset Manager rows render the whole record (path, mime type, ...).
     'assetPreviewField': AssetManagerAssetPreviewField,
@@ -122,15 +125,15 @@ export function useGridColumnsDefinition<TData extends AttributeValue, TValue>({
         cell: ({ row }: CellContext<TData, TValue>) => {
           const PreviewComponent = previewComponent as ComponentType<{
             value: TData;
-            options?: SelectOptions | NumberOptions;
+            options?: SelectOptions | NumberOptions | ListOptions;
           }>;
 
-          // Select needs its option list; rating reads the star count from options.max.
-          if (previewType === 'select' || previewType === 'rating') {
+          // Select needs its option list; rating reads the star count from options.max, list its separator.
+          if (previewType === 'select' || previewType === 'rating' || previewType === 'list') {
             return (
               <PreviewComponent
                 value={row.getValue(attribute.name)}
-                options={attribute.options as SelectOptions | NumberOptions | undefined}
+                options={attribute.options as SelectOptions | NumberOptions | ListOptions | undefined}
               />
             );
           }

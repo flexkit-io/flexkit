@@ -91,6 +91,7 @@ export type {
   FieldGroup,
   GroupedSelectList,
   InputType,
+  ListOptions,
   JsonSchemaObject,
   MenuGroup,
   NumberOptions,
