@@ -16,6 +16,7 @@ import type { FormEntityItem, FormFieldValue } from '../graphql-client/types';
 import { useAuth } from '../auth/auth-context';
 import { filterAttributesForSpaces } from '../core/spaces';
 import { Text as TextField } from './fields/text';
+import { List as ListField } from './fields/list';
 import { Switch as SwitchField } from './fields/switch';
 import { Uploader as UploaderField } from './fields/uploader';
 import { Number as NumberField } from './fields/number';
@@ -152,6 +153,7 @@ function FormBuilder(
     datetime: DateTimeField,
     editor: EditorField,
     asset: UploaderField,
+    list: ListField,
     number: NumberField,
     relationship: RelationshipField,
     select: SelectField,

@@ -43,6 +43,11 @@ export type InputType =
   | 'relationship'
   | 'select'
   | 'switch'
+  /**
+   * A list of short texts as chips, stored as one separated text; for `string` attributes.
+   * `options.separator` sets what divides the items (default a comma).
+   */
+  | 'list'
   | 'text'
   | 'textarea'
   | (string & NonNullable<unknown>);
@@ -58,6 +63,8 @@ export type PreviewType =
   | 'relationship'
   | 'switch'
   | 'textarea'
+  /** Separated text as chips; `options.separator` as for the `list` input type. */
+  | 'list'
   /** Filled stars for a numeric value; `options.max` sets the star count (default 5). */
   | 'rating'
   | (string & NonNullable<unknown>);
@@ -100,10 +107,18 @@ export type NumberOptions = CommonOptions & {
   max?: number;
 };
 
+export type ListOptions = CommonOptions & {
+  /**
+   * What divides the items in the stored text. Default `','`; use `'\n'` for items that contain commas.
+   */
+  separator?: string;
+};
+
 export type AttributeOptions = {
   select: SelectOptions;
   asset: AssetOptions;
   datetime: DateTimeOptions;
+  list: ListOptions;
   number: NumberOptions;
   relationship: RelationshipOptions;
   text: CommonOptions;
