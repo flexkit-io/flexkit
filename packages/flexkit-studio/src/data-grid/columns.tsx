@@ -5,6 +5,7 @@ import type { Attribute, InputType, ListOptions, NumberOptions, SelectOptions } 
 import type { AttributeValue } from '../graphql-client/types';
 import { useAuth } from '../auth/auth-context';
 import { filterAttributesForSpaces } from '../core/spaces';
+import { withUnit } from '../core/unit';
 import { Checkbox } from '../ui/primitives/checkbox';
 import { Boolean as BooleanPrefiewField } from './preview-components/boolean';
 import { Text as TextPreviewField } from './preview-components/text';
@@ -140,6 +141,12 @@ export function useGridColumnsDefinition<TData extends AttributeValue, TValue>({
 
           if (previewType === 'assetPreviewField') {
             return <PreviewComponent value={row.original} />;
+          }
+
+          if (attribute.inputType === 'number' && (previewType === 'text' || previewType === 'number')) {
+            const { unit } = (attribute.options ?? {}) as NumberOptions;
+
+            return <TextPreviewField value={withUnit(row.getValue<string>(attribute.name), unit)} />;
           }
 
           return <PreviewComponent value={row.getValue(attribute.name)} />;

@@ -105,6 +105,11 @@ export type NumberOptions = CommonOptions & {
   min?: number;
   /** Upper bound; also the number of stars when `previewType` is `'rating'`. */
   max?: number;
+  /**
+   * What the number counts, such as `'cm'`, `'kg'`, `'%'` or `'hours'`. The Studio shows it next to the
+   * value, which stays a plain number. Changing it doesn't convert existing values.
+   */
+  unit?: string;
 };
 
 export type ListOptions = CommonOptions & {
