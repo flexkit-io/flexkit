@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   commitItems,
+  countFitting,
   formatList,
   isListText,
   listFromValue,
@@ -74,5 +75,13 @@ describe('text list', () => {
 
     assert.deepEqual([state.value, state.items, state.draft], ['sale, ne', ['sale'], 'ne']);
     assert.equal(removeItem(listFromValue('winter'), 'winter').value, '');
+  });
+
+  it('counts the items that fit on a line, keeping room for how many more there are', () => {
+    assert.equal(countFitting([50, 100, 150], 150, 40), 3);
+    assert.equal(countFitting([50, 100, 150], 149, 40), 2);
+    assert.equal(countFitting([50, 100, 150], 139, 40), 1);
+    assert.equal(countFitting([200, 260], 100, 40), 1);
+    assert.equal(countFitting([], 100, 40), 0);
   });
 });

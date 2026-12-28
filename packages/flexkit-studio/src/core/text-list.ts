@@ -74,3 +74,15 @@ export function removeItem(state: ListState, item: string): ListState {
     state.draft
   );
 }
+
+/**
+ * How many items fit on one line of `width`, given where each one ends. When some don't, `moreWidth`
+ * is kept free for saying how many. At least one: a long first item is cut short instead.
+ */
+export function countFitting(ends: number[], width: number, moreWidth: number): number {
+  if ((ends.at(-1) ?? 0) <= width) {
+    return ends.length;
+  }
+
+  return Math.max(1, ends.filter((end) => end <= width - moreWidth).length);
+}
