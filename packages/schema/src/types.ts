@@ -110,6 +110,12 @@ export type NumberOptions = CommonOptions & {
    * value, which stays a plain number. Changing it doesn't convert existing values.
    */
   unit?: string;
+  /**
+   * For records in different units: the name of the `select` attribute of the same entity that holds each
+   * record's unit, such as `'lengthUnit'`. The Studio shows both as one field and one column (`62.5 in`).
+   * Both attributes must be global. Sorting and filtering compare the numbers alone.
+   */
+  unitAttribute?: string;
 };
 
 export type ListOptions = CommonOptions & {

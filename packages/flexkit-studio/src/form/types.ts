@@ -16,4 +16,6 @@ export type FormFieldParams<T extends keyof AttributeOptions> = {
   schema: Schema;
   scope: string;
   setValue: UseFormSetValue<FieldValues>;
+  /** The select attribute shown as this number's unit (`options.unitAttribute`). */
+  unitField?: Attribute;
 };
