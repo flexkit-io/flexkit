@@ -5,7 +5,7 @@ import type { Attribute, InputType, ListOptions, NumberOptions, SelectOptions } 
 import type { AttributeValue } from '../graphql-client/types';
 import { useAuth } from '../auth/auth-context';
 import { filterAttributesForSpaces } from '../core/spaces';
-import { withUnit } from '../core/unit';
+import { getPairedUnitNames, getUnitField, getUnitLabel, withUnit } from '../core/unit';
 import { Checkbox } from '../ui/primitives/checkbox';
 import { Boolean as BooleanPrefiewField } from './preview-components/boolean';
 import { Text as TextPreviewField } from './preview-components/text';
@@ -46,6 +46,7 @@ export function useGridColumnsDefinition<TData extends AttributeValue, TValue>({
   // Space-bound attributes are filtered out for non-members; their values are
   // null-ed by the server anyway, this just avoids rendering empty columns.
   const visibleAttributesSchema = filterAttributesForSpaces(attributesSchema, auth.user?.spaces);
+  const pairedUnits = getPairedUnitNames(visibleAttributesSchema);
   const inputTypeToPreviewFieldMap = {
     'datetime': 'datetime',
     'editor': 'editor',
@@ -94,10 +95,12 @@ export function useGridColumnsDefinition<TData extends AttributeValue, TValue>({
           | ComponentType<{ value: TData }>
           | undefined) ?? previewFieldComponentsMap['text'];
 
-      if (attribute.hidden === true) {
+      // A unit shown next to its number has no column of its own.
+      if (attribute.hidden === true || pairedUnits.has(attribute.name)) {
         return null;
       }
 
+      const unitField = getUnitField(attribute, visibleAttributesSchema);
       const isTagsPreview = previewType === 'tags';
       // Only global scalars appear on Neo4j GraphQL `{entity}Sort`. Local fields are
       // emitted as relationships (e.g. brand.metaTitle → brand_metaTitle) and cannot be sorted.
@@ -144,7 +147,9 @@ export function useGridColumnsDefinition<TData extends AttributeValue, TValue>({
           }
 
           if (attribute.inputType === 'number' && (previewType === 'text' || previewType === 'number')) {
-            const { unit } = (attribute.options ?? {}) as NumberOptions;
+            const unit = unitField
+              ? getUnitLabel(unitField, row.original[unitField.name as keyof TData])
+              : (attribute.options as NumberOptions | undefined)?.unit;
 
             return <TextPreviewField value={withUnit(row.getValue<string>(attribute.name), unit)} />;
           }

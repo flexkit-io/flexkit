@@ -15,6 +15,7 @@ import type { Attribute, Entity, Schema } from '../core/types';
 import type { FormEntityItem, FormFieldValue } from '../graphql-client/types';
 import { useAuth } from '../auth/auth-context';
 import { filterAttributesForSpaces } from '../core/spaces';
+import { getPairedUnitNames, getUnitField } from '../core/unit';
 import { Text as TextField } from './fields/text';
 import { List as ListField } from './fields/list';
 import { Switch as SwitchField } from './fields/switch';
@@ -83,6 +84,7 @@ function FormBuilder(
     () => filterAttributesForSpaces(entitySchema?.attributes ?? [], userSpaces),
     [entitySchema, userSpaces]
   );
+  const pairedUnits = useMemo(() => getPairedUnitNames(formSchema), [formSchema]);
   const initialFormValues = useMemo(() => {
     if (formData) {
       return formData;
@@ -268,7 +270,8 @@ function FormBuilder(
       return null;
     }
 
-    if (field.hidden === true) {
+    // A unit shown in its number's field has none of its own.
+    if (field.hidden === true || pairedUnits.has(field.name)) {
       return null;
     }
 
@@ -302,6 +305,7 @@ function FormBuilder(
         schema,
         scope: currentScope,
         setValue,
+        unitField: getUnitField(field, formSchema),
       } as FormFieldParams<typeof field.inputType>
     );
   };
