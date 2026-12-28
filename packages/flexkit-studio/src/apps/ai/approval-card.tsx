@@ -36,6 +36,7 @@ import { paths, type ApiClient } from './api';
 import { useRevalidateApprovalsCount } from './approvals-count';
 import { diffLines, type DiffLine } from './line-diff';
 import { watchSchemaDeployment } from './schema-deploy-watch';
+import { SyncChangeView } from './sync-change';
 import type {
   AutomationApproval,
   AutomationApprovalOperation,
@@ -1326,6 +1327,15 @@ function ApprovalCardBody({
         />
       ) : approval.kind === 'schema' && preview ? (
         <SchemaChangePreview preview={preview} />
+      ) : approval.kind === 'sync' ? (
+        <div className="fk:space-y-3">
+          {preview?.reason ? (
+            <p className="fk:whitespace-pre-line fk:text-sm" data-testid="approval-reason">
+              <span className="fk:font-medium">The assistant’s explanation:</span> {preview.reason}
+            </p>
+          ) : null}
+          <SyncChangeView operations={approval.operations} />
+        </div>
       ) : preview && preview.operations.length > 0 ? (
         <div className="fk:space-y-4">
           {preview.reason ? (
@@ -1365,7 +1375,7 @@ function ApprovalCardBody({
         </div>
       )}
 
-      {approval.kind === 'automation' || approval.kind === 'skill' ? null : (
+      {approval.kind === 'automation' || approval.kind === 'skill' || approval.kind === 'sync' ? null : (
         <OperationDocuments
           chat={chat}
           operations={approval.operations}
