@@ -26,6 +26,7 @@ export default defineConfig({
     'tests/ai/slack-agent-parts.test.ts',
     'tests/ai/template-avatar.test.ts',
     'tests/ai/template-utils.test.ts',
+    'tests/ai/sync-change.test.ts',
   ],
   format: ['esm'],
   outDir: 'build/tests/ai',
