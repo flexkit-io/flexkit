@@ -8,6 +8,7 @@ export default defineConfig({
     'tests/schema-error.test.ts',
     'tests/rating-preview.test.ts',
     'tests/text-list.test.ts',
+    'tests/unit.test.ts',
     'tests/last-project.test.ts',
     'tests/proxy-target.test.ts',
     'tests/project-label.test.ts',
