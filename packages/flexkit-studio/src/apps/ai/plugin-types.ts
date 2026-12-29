@@ -187,6 +187,8 @@ export interface SyncState {
   paused?: { why: string; fix: string };
   lastChangeAt: string | null;
   types: SyncTypeOverview[];
+  /** The last first sync that ended, with the records it read per type. */
+  lastFirstSync?: { finishedAt: string; loaded: { type: string; count: number }[] };
   /** Records only the project had, queued to be created in the other system. */
   sending?: { startedAt: string; queued: number; done: boolean };
   lastDay: { applied: number; failed: number };
@@ -200,6 +202,13 @@ export interface SyncOverview {
   canManage: boolean;
   /** Null when no sync was set up. */
   sync: SyncState | null;
+}
+
+/** Says whether the overview of a sync is worth reading again. */
+export interface SyncPulse {
+  /** Null when no sync was set up. */
+  state: SyncState['state'] | null;
+  firstSyncFinishedAt: string | null;
 }
 
 export interface PluginTools {
