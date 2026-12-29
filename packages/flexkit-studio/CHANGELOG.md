@@ -1,5 +1,11 @@
 # @flexkit/studio
 
+## 0.3.14
+
+### Patch Changes
+
+- d6f522f: Saving a record writes only the fields you edited. Before, every field was written with the value it had when the record was opened, which undid changes made meanwhile by other people, automations or a sync.
+
 ## 0.3.13
 
 ### Patch Changes
