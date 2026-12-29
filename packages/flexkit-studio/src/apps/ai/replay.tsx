@@ -783,7 +783,7 @@ export function MessagePart({
     return <PluginConnectCard connectionId={data.connectionId} pluginId={data.pluginId} />;
   }
 
-  // Rendered by the chat page under the latest reply, where the composer is in reach.
+  // Offered by the chat page in the composer.
   if (part.type === 'data-suggested-prompt') {
     return null;
   }

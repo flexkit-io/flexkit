@@ -12,6 +12,7 @@ import { createInterface } from 'node:readline';
 import type { FileKind, TurnFile } from './attachments.ts';
 import type { LocalActionStyle } from './local-actions.ts';
 import type { ApprovalAnswer, ApprovalRequest } from './relay.ts';
+import { SUGGESTED_PROMPT_NOTE } from './suggested-prompt.ts';
 
 /**
  * What a turn reports as it runs. Text and reasoning are chunks of the chat
@@ -114,6 +115,11 @@ export function computerNote(folders: readonly string[], acting: string | null =
   }
 
   return lines.length > 0 ? lines.join('\n') : null;
+}
+
+/** Everything an agent is told besides the person's message: about their computer, and how to suggest a next message. */
+export function agentNote(folders: readonly string[], acting: string | null = null): string {
+  return [computerNote(folders, acting), SUGGESTED_PROMPT_NOTE].filter(Boolean).join('\n\n');
 }
 
 /** The environment variable that holds the relay key for the agent. */

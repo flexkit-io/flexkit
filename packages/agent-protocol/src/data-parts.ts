@@ -312,7 +312,7 @@ export const dataPartSchema = z.object({
   'turn-error': z.object({
     message: z.string(),
   }),
-  /** One follow-up instruction offered under a finished chat reply; clicking it fills the composer. */
+  /** One follow-up instruction to a finished chat reply, offered in the composer, where the user takes it over or ignores it. */
   'suggested-prompt': z.object({
     prompt: z.string(),
   }),

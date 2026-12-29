@@ -9,7 +9,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { filesNote } from './attachments.ts';
-import { computerNote, MCP_SERVER_NAME, RELAY_KEY_ENV, runTurnProcess, shownPath } from './driver.ts';
+import { agentNote, MCP_SERVER_NAME, RELAY_KEY_ENV, runTurnProcess, shownPath } from './driver.ts';
 import type { AgentDriver, ChatChunk, McpAccess, TurnTranslator } from './driver.ts';
 import { LOCAL_SERVER_NAME, NOT_FETCHED, PERMISSION_TOOL } from './local-actions.ts';
 
@@ -71,7 +71,7 @@ export function claudeCodeArgs({
   const localUrl = mcp?.localUrl ?? actionsUrl;
   // Pages are fetched only when the app can check each address first.
   const webTools = localUrl === null ? ['WebSearch'] : WEB_TOOLS;
-  const note = computerNote(
+  const note = agentNote(
     folders,
     actionsUrl === null
       ? null
@@ -130,7 +130,8 @@ export function claudeCodeArgs({
       ...(actionsUrl === null ? [] : ACTION_TOOLS),
     ].join(','),
     ...(folders.length === 0 ? [] : ['--add-dir', ...folders]),
-    ...(note === null ? [] : ['--append-system-prompt', note]),
+    '--append-system-prompt',
+    note,
     ...(model ? ['--model', model] : []),
     ...(model && effort ? ['--effort', effort] : []),
     ...(resume ? ['--resume', sessionId] : ['--session-id', sessionId]),
