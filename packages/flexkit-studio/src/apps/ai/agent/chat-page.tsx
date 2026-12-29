@@ -126,6 +126,8 @@ import {
   getComposerAction,
   getDeliveredMidTurnMessageIds,
   getFollowUpLabel,
+  getSuggestedPrompt,
+  isAcceptSuggestionKey,
   getNextQueuedMessage,
   isFollowUpStatus,
   splitLiveTurn,
@@ -354,36 +356,6 @@ function UserBubble({
   );
 }
 
-/** The follow-up the turn offered, if the model was confident enough to offer one. */
-function getSuggestedPrompt(parts: ReadonlyArray<{ data?: unknown; type: string }>): string | null {
-  const part = parts.find((candidate) => candidate.type === 'data-suggested-prompt');
-  const prompt = (part?.data as { prompt?: unknown } | undefined)?.prompt;
-
-  return typeof prompt === 'string' && prompt.trim() ? prompt : null;
-}
-
-/**
- * One subtle chip under the latest reply. Clicking fills the composer and
- * nothing more: the user edits or sends it.
- */
-function SuggestedPromptChip({ prompt }: { prompt: string }): JSX.Element {
-  const { textInput } = usePromptInputController();
-
-  return (
-    <div className="fk:flex fk:justify-start">
-      <button
-        className="fk:inline-flex fk:max-w-full fk:items-center fk:gap-1.5 fk:rounded-full fk:border fk:border-border/70 fk:bg-muted/40 fk:px-3 fk:py-1.5 fk:text-left fk:text-sm fk:text-muted-foreground fk:transition-colors fk:hover:border-border fk:hover:bg-muted fk:hover:ext-foreground fk:corner-squircle"
-        title="Use as your next message"
-        type="button"
-        onClick={() => textInput.setInput(prompt)}
-      >
-        <CornerDownRightIcon className="fk:size-3 fk:shrink-0" />
-        <span className="fk:truncate">{prompt}</span>
-      </button>
-    </div>
-  );
-}
-
 /**
  * Finished turns are stored as UIMessage-shaped parts. Reuse the live replay
  * renderer for `data-*` events (approvals, turn errors, tool status, artifacts,
@@ -421,14 +393,11 @@ function HistoryMessage({
   api,
   localNote = null,
   message,
-  showSuggestion = false,
 }: {
   api: ApiClient;
   /** Says which local agent wrote the reply and where it ran; null for a cloud model's reply. */
   localNote?: string | null;
   message: AgentChatMessage;
-  /** Only the latest reply offers its follow-up; older ones would compete with it. */
-  showSuggestion?: boolean;
 }): JSX.Element | null {
   if (message.kind === 'monitor_event') {
     const monitorEvent = getMonitorEventData(message);
@@ -462,7 +431,6 @@ function HistoryMessage({
       !(part.type.startsWith('tool-') && part.state !== 'output-error')
   );
   const hasTurnErrorPart = parts.some((part) => part.type === 'data-turn-error');
-  const suggestedPrompt = showSuggestion && !message.error ? getSuggestedPrompt(parts) : null;
 
   if (parts.length === 0 && !message.error) {
     return null;
@@ -486,7 +454,6 @@ function HistoryMessage({
           {localNote}
         </p>
       ) : null}
-      {suggestedPrompt ? <SuggestedPromptChip prompt={suggestedPrompt} /> : null}
     </div>
   );
 }
@@ -659,10 +626,6 @@ function LiveTurn({
   }, [statusLabel, statusVisible]);
 
   const showFallbackApproval = Boolean(fallbackApproval) && isAwaitingApproval;
-  const liveSuggestedPrompt =
-    status === 'finished'
-      ? getSuggestedPrompt(sessionMessages.flatMap((sessionMessage) => sessionMessage.parts))
-      : null;
 
   // Render no wrapper until there is content: an empty div still collects the
   // parent's vertical spacing and would shift the status line at mount.
@@ -683,7 +646,6 @@ function LiveTurn({
         {fallbackApproval && showFallbackApproval ? (
           <MutationApprovalPart api={api} message={toMutationApprovalPartData(fallbackApproval)} />
         ) : null}
-        {liveSuggestedPrompt ? <SuggestedPromptChip prompt={liveSuggestedPrompt} /> : null}
       </div>
     </RunReplayActionsContext.Provider>
   );
@@ -751,6 +713,7 @@ function ChatComposer({
   placeholder,
   sending,
   streaming,
+  suggestedPrompt,
 }: {
   api: ApiClient;
   effort: string | null;
@@ -768,6 +731,8 @@ function ChatComposer({
   placeholder: string;
   sending: boolean;
   streaming: boolean;
+  /** The next message the latest reply suggests. It stands in the empty composer until the user takes it over or types. */
+  suggestedPrompt: string | null;
 }): JSX.Element {
   const { attachments, textInput } = usePromptInputController();
   const uploads = useAttachmentUploads(api, onError);
@@ -788,6 +753,7 @@ function ChatComposer({
   // The composer stays open during a turn: with nothing typed the button
   // stops the turn, with a draft it sends it as a follow-up.
   const action = getComposerAction({ hasDraft, streaming });
+  const offeredPrompt = suggestedPrompt !== null && textInput.value === '' && !sending ? suggestedPrompt : null;
   const canSubmit = hasDraft && !uploads.isUploading && !sending && !modelPending;
 
   return (
@@ -853,7 +819,26 @@ function ChatComposer({
         </PromptInputHeader>
       ) : null}
       <PromptInputBody>
-        <PromptInputTextarea disabled={sending} placeholder={placeholder} />
+        <PromptInputTextarea
+          disabled={sending}
+          placeholder={offeredPrompt ?? placeholder}
+          onKeyDown={(event) => {
+            if (
+              offeredPrompt !== null &&
+              isAcceptSuggestionKey({
+                altKey: event.altKey,
+                ctrlKey: event.ctrlKey,
+                isComposing: event.nativeEvent.isComposing,
+                key: event.key,
+                metaKey: event.metaKey,
+                shiftKey: event.shiftKey,
+              })
+            ) {
+              event.preventDefault();
+              textInput.setInput(offeredPrompt);
+            }
+          }}
+        />
       </PromptInputBody>
       <PromptInputFooter>
         <PromptInputTools>
@@ -903,6 +888,23 @@ function ChatComposer({
           ) : null}
         </PromptInputTools>
         <div className="fk:flex fk:items-center fk:gap-3">
+          {offeredPrompt !== null ? (
+            // Says what Tab does, and does the same where there is no Tab key.
+            <button
+              aria-label={`Use the suggested message: ${offeredPrompt}`}
+              className="fk:inline-flex fk:shrink-0 fk:items-center fk:gap-1.5 fk:text-xs fk:text-muted-foreground fk:transition-colors fk:hover:text-foreground"
+              type="button"
+              onClick={(event) => {
+                textInput.setInput(offeredPrompt);
+                event.currentTarget.form?.querySelector<HTMLTextAreaElement>('textarea[name="message"]')?.focus();
+              }}
+            >
+              <kbd className="fk:rounded fk:border fk:border-border fk:bg-muted fk:px-1.5 fk:py-0.5 fk:font-sans">
+                Tab
+              </kbd>
+              to use
+            </button>
+          ) : null}
           <SpeechInput
             disabled={sending}
             onAudioRecorded={async (audioBlob, signal) => {
@@ -1154,7 +1156,6 @@ function ChatConversation({
   }
 
   const turnActive = Boolean(pendingMessage) || Boolean(liveMessage);
-  const latestAssistantId = [...historyMessages].reverse().find((message) => message.role === 'assistant')?.id ?? null;
   const statusLabel = liveMessage ? (liveStatus?.label ?? 'Thinking') : 'Sending';
   const statusVisible = liveMessage ? (liveStatus?.visible ?? true) : true;
 
@@ -1178,7 +1179,6 @@ function ChatConversation({
                 chatId !== null && isLocalChatId(chatId)
               )}
               message={message}
-              showSuggestion={!turnActive && message.id === latestAssistantId}
             />
           ))}
           {liveMessage && chatId && data ? (
@@ -1609,6 +1609,11 @@ export function AgentChatPage(): JSX.Element {
   // send (a pending message) moves the composer down to its usual place.
   const isNewChat = !chatId && !visiblePendingMessage;
   const turnInProgress = Boolean(chatDetail && splitLiveTurn(chatDetail.messages).live);
+  // Create Image asks for a description, which a suggested message is not.
+  const suggestedPrompt =
+    chatDetail && !imageMode && !visiblePendingMessage && !visiblePendingFollowUp
+      ? getSuggestedPrompt(chatDetail.messages)
+      : null;
 
   async function sendFollowUp(
     targetChatId: string,
@@ -1995,6 +2000,7 @@ export function AgentChatPage(): JSX.Element {
                   models={models}
                   sending={sending}
                   streaming={turnInProgress}
+                  suggestedPrompt={suggestedPrompt}
                   onEffortChange={handleEffortChange}
                   onError={setSendError}
                   onImageModeChange={setImageMode}

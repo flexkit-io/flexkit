@@ -136,7 +136,11 @@ async function withChats(
   const dir = await mkdtemp(join(tmpdir(), 'flexkit-local-chats-'));
   const program = join(dir, 'claude');
 
-  await writeFile(program, `#!/bin/sh\necho "$@" >> "${dir}/args"\n${script}\n`);
+  // One line per run: the note an agent is given has line breaks of its own.
+  await writeFile(
+    program,
+    `#!/bin/sh\nprintf '%s' "$*" | tr '\\n' ' ' >> "${dir}/args"\necho >> "${dir}/args"\n${script}\n`
+  );
   await chmod(program, 0o755);
 
   const chats = createLocalAgentChats({

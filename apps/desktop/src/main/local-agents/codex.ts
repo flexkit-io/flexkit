@@ -22,7 +22,7 @@
 
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { APPROVAL_WAIT_SECONDS, computerNote, MCP_SERVER_NAME, RELAY_KEY_ENV, shownPath } from './driver.ts';
+import { agentNote, APPROVAL_WAIT_SECONDS, MCP_SERVER_NAME, RELAY_KEY_ENV, shownPath } from './driver.ts';
 import type { AgentDriver, ChatChunk, McpAccess, RunningTurn, TurnInput, TurnOutcome } from './driver.ts';
 import { fileChangeQuestion, LOCAL_SERVER_NAME, writablePath } from './local-actions.ts';
 import type { FileChange } from './local-actions.ts';
@@ -92,7 +92,7 @@ export function codexArgs({
   /** The person lets agents ask to change files and run commands. */
   acting?: boolean;
 }): string[] {
-  const note = computerNote(folders, acting ? actingNote(folders, mcp?.actionsUrl ?? null) : null);
+  const note = agentNote(folders, acting ? actingNote(folders, mcp?.actionsUrl ?? null) : null);
 
   return [
     'app-server',
@@ -145,7 +145,8 @@ export function codexArgs({
             : []),
         ]),
     // A resumed conversation ignores instructions sent with the request (checked on 0.178.0), so they go here.
-    ...(note === null ? [] : ['-c', `developer_instructions=${JSON.stringify(note)}`]),
+    '-c',
+    `developer_instructions=${JSON.stringify(note)}`,
     ...DISABLED_FEATURES.filter((feature) => folders.length === 0 || feature !== SHELL_FEATURE).flatMap((feature) => [
       '--disable',
       feature,

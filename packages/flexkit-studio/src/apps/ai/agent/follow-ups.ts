@@ -95,6 +95,43 @@ export function getNextQueuedMessage(messages: AgentChatMessage[]): AgentChatMes
 }
 
 /**
+ * The next message the latest reply suggests, for the empty composer to
+ * offer. Null while a turn runs or a sent message waits to start one, and
+ * after a reply that failed or suggested nothing: an older reply's
+ * suggestion is out of date.
+ */
+export function getSuggestedPrompt(messages: AgentChatMessage[]): string | null {
+  if (splitLiveTurn(messages).live || getNextQueuedMessage(messages)) {
+    return null;
+  }
+
+  const latest = [...messages].reverse().find((message) => message.role === 'assistant');
+
+  if (!latest || latest.error || !Array.isArray(latest.parts)) {
+    return null;
+  }
+
+  const part = latest.parts.find((candidate) => candidate.type === 'data-suggested-prompt');
+  const prompt = (part?.data as { prompt?: unknown } | undefined)?.prompt;
+
+  return typeof prompt === 'string' && prompt.trim() ? prompt.trim() : null;
+}
+
+/** Whether a key pressed in the composer takes over the suggested message: plain Tab, so Shift+Tab still leaves the field. */
+export function isAcceptSuggestionKey(event: {
+  altKey: boolean;
+  ctrlKey: boolean;
+  isComposing: boolean;
+  key: string;
+  metaKey: boolean;
+  shiftKey: boolean;
+}): boolean {
+  return (
+    event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.isComposing && !event.metaKey && !event.shiftKey
+  );
+}
+
+/**
  * What the composer's main button does: the turn is stopped while nothing is
  * typed; as soon as there is a draft, the same button sends it, during a turn
  * as a follow-up.

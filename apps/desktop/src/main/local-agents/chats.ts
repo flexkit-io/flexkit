@@ -22,6 +22,8 @@ import { LOCAL_MODEL_PREFIX, parseLocalModelId } from './models.ts';
 import type { ApprovalAnswer, ApprovalRequest, McpRelay } from './relay.ts';
 import { splitRichOutput } from './rich-output.ts';
 import type { SpecPart } from './rich-output.ts';
+import { createSuggestionFilter } from './suggested-prompt.ts';
+import type { SuggestedPromptPart } from './suggested-prompt.ts';
 import { LocalAgentRefusal } from './service.ts';
 import type { LocalAgentLaunch } from './service.ts';
 
@@ -51,8 +53,16 @@ const WEB_PART_TYPE = 'data-local-web';
 const WEB_ITEM_LIMIT = 200;
 const WEB_TEXT_LIMIT = 2_000;
 
-/** A stored part of a reply: text, reasoning, one tool call as the chat shows it, or a piece of a chart or table (both `data-*` parts). */
-export type ChatPart = { type: 'text' | 'reasoning'; text: string } | FilePart | ToolPart | SpecPart;
+/**
+ * A stored part of a reply: text, reasoning, one tool call as the chat shows it, a piece of a chart or table, or
+ * the next message the agent suggests (the last three are `data-*` parts).
+ */
+export type ChatPart =
+  | { type: 'text' | 'reasoning'; text: string }
+  | FilePart
+  | ToolPart
+  | SpecPart
+  | SuggestedPromptPart;
 
 /** A file the person attached to their message, as the Studio shows it. */
 interface FilePart extends ChatAttachment {
@@ -70,6 +80,7 @@ interface ToolPart {
 type StreamChunk =
   | Exclude<ChatChunk, { type: 'tool-call' | 'tool-result' | 'activity' | 'web' }>
   | ToolPart
+  | SuggestedPromptPart
   | { type: 'finish'; messageMetadata: { flexkitTerminal: true } };
 
 export interface ChatMessage {
@@ -663,6 +674,8 @@ export function createLocalAgentChats({
 
     const open = new Map<string, TextPart>();
     const tools = new Map<string, ToolPart>();
+    /** Takes the agent's suggested next message out of the reply's text. */
+    const suggestions = createSuggestionFilter();
     /** The reply's record of what it sent to the web, once there is something in it. */
     let web: ToolPart | null = null;
     // No way to Flexkit (signed out, or the platform has the feature off) is not a reason to refuse the turn.
@@ -772,6 +785,8 @@ export function createLocalAgentChats({
       approve: acting ? askPerson : null,
       onChunk: (chunk) => {
         if (chunk.type === 'tool-call' || chunk.type === 'activity') {
+          suggestions.reset();
+
           const part: ToolPart | null =
             chunk.type === 'activity'
               ? { type: ACTIVITY_PART_TYPE, id: chunk.id, data: { label: chunk.label, status: 'loading' } }
@@ -816,6 +831,21 @@ export function createLocalAgentChats({
             // The same id replaces the running line in the page.
             push(part);
           }
+        } else if (chunk.type === 'text-delta' || chunk.type === 'text-end') {
+          const text =
+            chunk.type === 'text-delta' ? suggestions.push(chunk.id, chunk.delta) : suggestions.end(chunk.id);
+
+          if (text) {
+            const shown = { type: 'text-delta', id: chunk.id, delta: text } as const;
+
+            applyChunk(run.parts, open, shown);
+            push(shown);
+          }
+
+          if (chunk.type === 'text-end') {
+            applyChunk(run.parts, open, chunk);
+            push(chunk);
+          }
         } else {
           applyChunk(run.parts, open, chunk);
           push(chunk);
@@ -839,6 +869,15 @@ export function createLocalAgentChats({
       // Charts and tables are saved the way the page drew them while the reply streamed.
       const parts = run.parts.flatMap((part) => (part.type === 'text' ? splitRichOutput(part.text) : [part]));
       const kept = parts.filter((part) => !('text' in part) || part.text);
+
+      const prompt = outcome.status === 'complete' ? suggestions.suggestion() : null;
+
+      if (prompt !== null) {
+        const suggested: SuggestedPromptPart = { type: 'data-suggested-prompt', data: { prompt } };
+
+        kept.push(suggested);
+        push(suggested);
+      }
 
       assistantMessage.parts = kept;
       assistantMessage.textContent = textOf(kept);

@@ -6,6 +6,8 @@ import {
   getFollowUpLabel,
   getDeliveredMidTurnMessageIds,
   getNextQueuedMessage,
+  getSuggestedPrompt,
+  isAcceptSuggestionKey,
   splitLiveTurn,
 } from '../../src/apps/ai/agent/follow-ups';
 
@@ -50,7 +52,13 @@ describe('follow-up helpers', () => {
   });
 
   it('finds the follow-ups a reply shows in place', () => {
-    const reply = { ...message('a1', 'assistant', 'complete'), parts: [{ type: 'text', text: 'Hi' }, { type: 'data-mid-turn-message', data: { messageId: 'u2', text: 'x', attachments: [] } }] };
+    const reply = {
+      ...message('a1', 'assistant', 'complete'),
+      parts: [
+        { type: 'text', text: 'Hi' },
+        { type: 'data-mid-turn-message', data: { messageId: 'u2', text: 'x', attachments: [] } },
+      ],
+    };
 
     assert.deepEqual([...getDeliveredMidTurnMessageIds([message('u1', 'user', 'complete'), reply])], ['u2']);
     assert.equal(getDeliveredMidTurnMessageIds([message('u1', 'user', 'complete')]).size, 0);
@@ -60,5 +68,43 @@ describe('follow-up helpers', () => {
     assert.equal(getComposerAction({ hasDraft: false, streaming: true }), 'stop');
     assert.equal(getComposerAction({ hasDraft: true, streaming: true }), 'send');
     assert.equal(getComposerAction({ hasDraft: false, streaming: false }), 'send');
+  });
+});
+
+describe('getSuggestedPrompt', () => {
+  const reply = (id: string, prompt: unknown, status: AgentChatMessageStatus = 'complete'): AgentChatMessage => ({
+    ...message(id, 'assistant', status),
+    parts: [
+      { type: 'text', text: 'Done.' },
+      { type: 'data-suggested-prompt', data: { prompt } },
+    ],
+  });
+  const user = message('u1', 'user', 'complete');
+
+  it('offers what the latest reply suggests', () => {
+    assert.equal(getSuggestedPrompt([user, reply('a1', ' Add the missing prices ')]), 'Add the missing prices');
+    assert.equal(getSuggestedPrompt([reply('a1', 'Old'), user, reply('a2', 'New')]), 'New');
+  });
+
+  it('offers nothing from an older, failed or unfinished reply, or while a sent message waits', () => {
+    assert.equal(getSuggestedPrompt([]), null);
+    assert.equal(getSuggestedPrompt([reply('a1', 'Old'), user, message('a2', 'assistant', 'complete')]), null);
+    assert.equal(getSuggestedPrompt([user, { ...reply('a1', 'x', 'failed'), error: 'It broke' }]), null);
+    assert.equal(getSuggestedPrompt([user, reply('a1', 'x', 'streaming')]), null);
+    assert.equal(getSuggestedPrompt([user, reply('a1', 'x'), message('u2', 'user', 'queued')]), null);
+    assert.equal(getSuggestedPrompt([user, reply('a1', '  ')]), null);
+    assert.equal(getSuggestedPrompt([user, reply('a1', 7)]), null);
+  });
+});
+
+describe('isAcceptSuggestionKey', () => {
+  const tab = { altKey: false, ctrlKey: false, isComposing: false, key: 'Tab', metaKey: false, shiftKey: false };
+
+  it('is plain Tab only', () => {
+    assert.equal(isAcceptSuggestionKey(tab), true);
+
+    for (const other of [{ key: 'Enter' }, { shiftKey: true }, { ctrlKey: true }, { isComposing: true }]) {
+      assert.equal(isAcceptSuggestionKey({ ...tab, ...other }), false);
+    }
   });
 });
