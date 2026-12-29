@@ -27,6 +27,7 @@ export default defineConfig({
     'tests/ai/template-avatar.test.ts',
     'tests/ai/template-utils.test.ts',
     'tests/ai/sync-change.test.ts',
+    'tests/ai/sync-overview-parts.test.ts',
   ],
   format: ['esm'],
   outDir: 'build/tests/ai',

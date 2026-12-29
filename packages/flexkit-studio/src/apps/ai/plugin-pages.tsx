@@ -62,6 +62,7 @@ import { PluginLogo } from './plugin-logo';
 import { PluginSetupNotice } from './plugin-setup-notice';
 import { aiSectionPath } from './section-path';
 import { SlackAgentSection } from './slack-agent-settings';
+import { SyncSection } from './sync-section';
 import { isUsableConnection } from './plugin-connections';
 
 export { aiSectionPath };
@@ -1056,6 +1057,14 @@ export function PluginDetailPage(): JSX.Element {
               canManage={data.canManage}
               plugin={plugin}
               onConnect={(scope) => void perform(() => connectPlugin(api, plugin, scope))}
+            />
+          ) : null}
+          {data.canSync ? (
+            <SyncSection
+              api={api}
+              base={base}
+              connections={scopeConnections(plugin, 'project')}
+              pluginName={plugin.name}
             />
           ) : null}
           {plugin.id === 'slack' && data.canManage && isConnected(plugin) ? (

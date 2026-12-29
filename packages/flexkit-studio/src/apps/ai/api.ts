@@ -150,6 +150,8 @@ export interface ApiClient {
   installPlugin: (_id: string) => Promise<unknown>;
   setPluginPolicy: (_id: string, _input: { enabled: boolean; allowPersonal: boolean }) => Promise<{ success: boolean }>;
   refreshPluginTools: (_id: string) => Promise<PluginTools>;
+  /** Pauses or resumes the two-way sync of the connection `connectionId`. */
+  changePluginSync: (_connectionId: string, _action: 'pause' | 'resume') => Promise<{ success: boolean }>;
   /** Lets the agent answer in the Slack workspace of the connection `connectionId`. */
   enableSlackAgent: (_connectionId: string) => Promise<SlackAgentSettings>;
   /** Stops the agent answering in the Slack workspace `teamId`; its account links and channel spaces go too. */
@@ -331,6 +333,10 @@ export function createApiClient(projectId: string): ApiClient {
       }),
     refreshPluginTools: (id) =>
       request(`${projectBasePath}/plugin-connections/${encodeURIComponent(id)}/tools/refresh`, { method: 'POST' }),
+    changePluginSync: (connectionId, action) =>
+      request(`${projectBasePath}/plugin-connections/${encodeURIComponent(connectionId)}/sync/${action}`, {
+        method: 'POST',
+      }),
     enableSlackAgent: (connectionId) =>
       request(`${projectBasePath}/slack-agent`, { method: 'PUT', body: JSON.stringify({ connectionId }) }),
     disableSlackAgent: (teamId) =>
