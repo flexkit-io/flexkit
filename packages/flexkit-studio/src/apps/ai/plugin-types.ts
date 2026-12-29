@@ -141,10 +141,65 @@ export interface Marketplace {
 export interface PluginDetail {
   plugin: MarketplacePlugin;
   canManage: boolean;
+  /** The plugin's project connections can sync records both ways. Absent from older platforms. */
+  canSync?: boolean;
   skills: Array<{ key: string; name: string; description: string; content: string }>;
   servers: string[];
   changelog: string;
   diagnostics: string[];
+}
+
+/** How far the first sync of a type is. */
+export interface SyncTypeProgress {
+  state: 'waiting' | 'loading' | 'done';
+  loaded?: number;
+  total?: number;
+}
+
+export interface SyncTypeOverview {
+  /** The other system's type, e.g. "ProductVariant". */
+  external: string;
+  /** The project's entity. */
+  entity: string;
+  direction: 'in' | 'out' | 'both';
+  linked: number;
+  firstSync?: SyncTypeProgress;
+}
+
+/** Something in a sync that waits for a person. */
+export interface SyncProblem {
+  kind: string;
+  entity: string | null;
+  recordId: string | null;
+  externalType: string | null;
+  externalId: string | null;
+  createdAt: string;
+  attributes?: string[];
+  /** Why a record without a counterpart waits. */
+  reason?: string;
+  /** Left out for members who can't read every record. */
+  message?: string;
+}
+
+export interface SyncState {
+  /** Newer platforms may send others. */
+  state: 'first_sync' | 'syncing' | 'paused' | 'error' | (string & {});
+  paused?: { why: string; fix: string };
+  lastChangeAt: string | null;
+  types: SyncTypeOverview[];
+  /** Records only the project had, queued to be created in the other system. */
+  sending?: { startedAt: string; queued: number; done: boolean };
+  lastDay: { applied: number; failed: number };
+  activeRecordsThisMonth: number;
+  /** `latest` only for members who can manage the sync. */
+  attention: { total: number; latest?: SyncProblem[] };
+}
+
+/** The two-way sync of a project connection. */
+export interface SyncOverview {
+  canManage: boolean;
+  /** Null when no sync was set up. */
+  sync: SyncState | null;
 }
 
 export interface PluginTools {
