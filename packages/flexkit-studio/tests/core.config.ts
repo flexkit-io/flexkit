@@ -33,6 +33,7 @@ export default defineConfig({
     'tests/role-refusal.test.ts',
     'tests/avatar-initial.test.ts',
     'tests/graphql-warmup.test.ts',
+    'tests/save-edited-fields.test.ts',
   ],
   format: ['esm'],
   outDir: 'build/tests',

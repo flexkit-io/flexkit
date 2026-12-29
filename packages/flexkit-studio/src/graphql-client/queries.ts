@@ -848,6 +848,9 @@ function getValueByScope(
 
 /**
  * Returns a string with the GraphQl query needed to mutate the dataToMutate object for the given entity and scope.
+ * Attributes that hold the same value as in originalData are left out: writing them back would undo a change
+ * made elsewhere (a sale, a sync, another person) since the record was loaded. One that originalData doesn't
+ * have is always written.
  */
 export function getEntityUpdateMutation(
   entityNamePlural: string,
@@ -868,8 +871,8 @@ export function getEntityUpdateMutation(
   }
 
   const data = filterOutInvalidAttributes(attributes, dataToMutate);
-  const globalAttributes = globalAttributesUpdate(attributes, data);
-  const localAttributes = localAttributesUpdate(entityId, attributes, data, scope);
+  const globalAttributes = globalAttributesUpdate(attributes, data, originalData);
+  const localAttributes = localAttributesUpdate(entityId, attributes, originalData, data, scope);
   const imageAttributes = imageAttributesUpdate(attributes, originalData, data);
   const relationshipAttributes = relationshipAttributesUpdate(attributes, originalData, data);
   const responseType = entityNamePlural;
@@ -942,20 +945,27 @@ function getImageAttributes(attributes: Attribute[]): Attribute['name'][] {
 function globalAttributesUpdate(
   schemaAttributes: Attribute[],
   data: FormEntityItem,
-  operation: 'create' | 'update' = 'update'
+  // Given for an update, absent for a create.
+  originalData?: FormEntityItem
 ): string {
   const globalAttributes = pick(getAttributeListByScope('global', schemaAttributes) as [string], data);
   const attributesString = toPairs(globalAttributes).reduce((acc, [attributeName, value]) => {
     const attributeSchema = find(propEq(attributeName, 'name'))(schemaAttributes) as Attribute;
-    const valueToStringify = Array.isArray(value?.value) ? null : (value?.value ?? null);
-    const typedValue = stringifyValue(attributeSchema.dataType, valueToStringify);
+    const typedValue = stringifyGlobalValue(attributeSchema.dataType, value);
 
     // Omit empty optional globals on create — `field: ` with no value is invalid GraphQL.
-    if (operation === 'create' && (typedValue === null || typedValue === '')) {
+    if (!originalData && (typedValue === null || typedValue === '')) {
       return acc;
     }
 
-    if (operation === 'update') {
+    if (originalData) {
+      if (
+        attributeName in originalData &&
+        isSameWrittenValue(typedValue, stringifyGlobalValue(attributeSchema.dataType, originalData[attributeName]))
+      ) {
+        return acc;
+      }
+
       return `${acc}\n      ${attributeName}: { set: ${typedValue} }`;
     }
 
@@ -963,6 +973,21 @@ function globalAttributesUpdate(
   }, '');
 
   return attributesString;
+}
+
+function stringifyGlobalValue(dataType: DataType, field: FormFieldValue | undefined): string | null {
+  return stringifyValue(dataType, Array.isArray(field?.value) ? null : (field?.value ?? null));
+}
+
+function stringifyLocalValue(dataType: DataType, field: FormFieldValue): string | null {
+  return field.disabled || Array.isArray(field.value) ? 'null' : stringifyValue(dataType, field.value);
+}
+
+/** An empty text and no value look the same in a form, so going from one to the other is no edit. */
+function isSameWrittenValue(a: string | null, b: string | null): boolean {
+  const normalize = (value: string | null) => (value === null || value === '""' ? 'null' : value);
+
+  return normalize(a) === normalize(b);
 }
 
 /**
@@ -1039,6 +1064,7 @@ function imageAttributesCreate(schemaAttributes: Attribute[], data: FormEntityIt
 function localAttributesUpdate(
   entityId: string,
   schemaAttributes: Attribute[],
+  originalData: FormEntityItem,
   data: FormEntityItem,
   scope: string
 ): string {
@@ -1047,12 +1073,18 @@ function localAttributesUpdate(
   const attributesString: string = attributesArray.reduce((acc, [attributeName, attributeValue]) => {
     const attributeSchema = find(propEq(attributeName, 'name'))(schemaAttributes) as Attribute;
     const { dataType } = attributeSchema;
-    const typedValue =
-      attributeValue.disabled || Array.isArray(attributeValue.value)
-        ? 'null'
-        : stringifyValue(dataType, attributeValue.value);
+    const typedValue = stringifyLocalValue(dataType, attributeValue);
 
     if (attributeValue._id) {
+      if (
+        attributeName in originalData &&
+        // The scope's own empty text isn't the same as using the default value.
+        Boolean(attributeValue.disabled) === Boolean(originalData[attributeName].disabled) &&
+        isSameWrittenValue(typedValue, stringifyLocalValue(dataType, originalData[attributeName]))
+      ) {
+        return acc;
+      }
+
       return `${acc}\n      ${attributeName}: [{\n        update: {\n          node: {\n            ${scope}: { set: ${typedValue} }\n          }\n        }\n      }]`;
     }
 
@@ -1500,7 +1532,7 @@ export function getEntityCreateMutation(
   }
 
   const data = filterOutInvalidAttributes(attributes, entityData);
-  const globalAttributes = globalAttributesUpdate(attributes, data, 'create');
+  const globalAttributes = globalAttributesUpdate(attributes, data);
   const localAttributes = localAttributesCreate(attributes, data, defaultScope, _id);
   const imageAttributes = imageAttributesCreate(attributes, data);
   const relationshipAttributes = relationshipAttributesCreate(attributes, data);

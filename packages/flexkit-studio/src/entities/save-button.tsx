@@ -12,7 +12,7 @@ export default function SaveButton({ handleSave, isLoading }: { handleSave: () =
     <PermissionTooltip disabled={!canMutate}>
       <Button
         className="fk:px-8 fk:min-w-32"
-        disabled={!isDirty || !canMutate}
+        disabled={!isDirty || !canMutate || isLoading}
         onClick={() => {
           handleSave();
         }}
