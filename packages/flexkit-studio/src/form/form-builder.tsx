@@ -34,6 +34,7 @@ import {
   resolveVisibleFieldGroups,
 } from './field-groups';
 import { jsonSchemaToZod, toFieldValidator } from './json-schema-to-zod';
+import { applySaved, forgetFailed, getPreviousValues, isEditedSince, type Submission } from './saved-values';
 
 const warnedInputTypes = new Set<string>();
 
@@ -45,6 +46,7 @@ export type SubmitHandle = {
   /**
    * Patches local-attribute _ids returned by an update mutation into the live
    * form values without replacing the whole formData snapshot (avoids dirtying).
+   * Called once the save succeeded, so it also records what the server now holds.
    */
   applyLocalAttributeIds: (ids: { [attributeName: string]: string }) => void;
 };
@@ -151,6 +153,22 @@ function FormBuilder(
     baselineRef.current = formData;
   }, [formData]);
 
+  // What the server holds, as far as this form knows; a save sends the fields that differ from it.
+  const savedRef = useRef<FormEntityItem | undefined>(formData);
+  const loadedRef = useRef<FormEntityItem | undefined>(formData);
+  // The save under way. One at a time: which of two saves finished can't be told apart.
+  const submittedRef = useRef<Submission | null>(null);
+
+  useEffect(() => {
+    // Same rule as the form's `values`: only a record with other content reloads the fields.
+    if (equals(loadedRef.current, formData)) {
+      return;
+    }
+
+    loadedRef.current = formData;
+    savedRef.current = formData;
+  }, [formData]);
+
   const formFieldComponentsMap = {
     datetime: DateTimeField,
     editor: EditorField,
@@ -169,17 +187,31 @@ function FormBuilder(
       // Force validate all fields
       void trigger().then(() => {
         void handleSubmit(() => {
+          if (submittedRef.current) {
+            return;
+          }
+
           const values = getValues() as FormEntityItem;
           // Commit baseline immediately so close matches the disabled Save button
           // even before the mutation onCompleted handler runs.
           hasMarkedSavedRef.current = true;
           baselineRef.current = values;
           setIsDirty(false);
-          onSubmit(values, formData);
+
+          const previous =
+            formData && getPreviousValues(formData, savedRef.current ?? formData, entitySchema?.attributes ?? []);
+
+          submittedRef.current = previous ? { values, previous } : null;
+          onSubmit(values, previous);
         })();
       });
     },
     hasErrors() {
+      if (submittedRef.current && savedRef.current) {
+        savedRef.current = forgetFailed(savedRef.current, submittedRef.current);
+      }
+
+      submittedRef.current = null;
       hasMarkedSavedRef.current = false;
       baselineRef.current = formData;
       setIsDirty(true);
@@ -193,6 +225,14 @@ function FormBuilder(
       setIsDirty(false);
     },
     applyLocalAttributeIds(ids: { [attributeName: string]: string }) {
+      const submission = submittedRef.current;
+
+      submittedRef.current = null;
+
+      if (submission && savedRef.current) {
+        savedRef.current = applySaved(savedRef.current, submission);
+      }
+
       const values = getValues() as FormEntityItem;
       const nextValues: FormEntityItem = { ...values };
 
@@ -209,9 +249,12 @@ function FormBuilder(
         };
       }
 
+      // Edits made while the save ran are still to be saved.
+      const editedMeanwhile = submission !== null && isEditedSince(submission.values, values);
+
       // Baseline first so any watch fired by setValue still compares clean.
       hasMarkedSavedRef.current = true;
-      baselineRef.current = nextValues;
+      baselineRef.current = editedMeanwhile ? submission.values : nextValues;
 
       for (const [attributeName, field] of Object.entries(nextValues)) {
         if (field === values[attributeName]) {
@@ -225,7 +268,7 @@ function FormBuilder(
         });
       }
 
-      setIsDirty(false);
+      setIsDirty(editedMeanwhile);
     },
   }));
 
